@@ -1548,6 +1548,15 @@ export const branchMessage = async (
   return request.post(withToolCallPreviews(endpoints.messagesBranch()), payload);
 };
 
+export function deleteMessage(payload: { conversationId: string; messageId: string }): Promise<void> {
+  return request.delete(
+    endpoints.messages({
+      conversationId: encodeURIComponent(payload.conversationId),
+      messageId: encodeURIComponent(payload.messageId),
+    }),
+  );
+}
+
 export interface OwnerMessageText {
   canonicalText: string;
   messageId: string;
