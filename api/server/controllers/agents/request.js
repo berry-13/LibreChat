@@ -470,7 +470,7 @@ async function saveErrorTurn(
 
     const userId = req.user.id;
     const reqCtx = {
-      messageHistoryRevision: req.resolvedConversation?.messageHistoryRevision,
+      messageHistoryRevision: req.observedHistory?.revision,
       userId,
       isTemporary:
         req?._agentEventBindingRetention?.isTemporary ??
@@ -1703,6 +1703,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
             ),
           ),
         );
+    req.observedHistory = { revision: req.resolvedConversation?.messageHistoryRevision };
     const job = await GenerationJobManager.createJob(streamId, userId, conversationId, {
       startupTelemetry,
       ...(recoveredSteerId && { recoveredSteerId }),
@@ -1714,7 +1715,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         idempotencyClaimToken: ownedIdempotencyClaim.claimToken,
       }),
       initialMetadata: {
-        messageHistoryRevision: req.resolvedConversation?.messageHistoryRevision,
+        messageHistoryRevision: req.observedHistory?.revision,
         conversationId,
         isNewConversation: isNewConvo,
         generationProtocolVersion,
@@ -2894,7 +2895,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
               const savedResponseMessage = await saveMessage(
                 {
                   userId,
-                  messageHistoryRevision: req.resolvedConversation?.messageHistoryRevision,
+                  messageHistoryRevision: req.observedHistory?.revision,
                   isTemporary:
                     req?._agentEventBindingRetention?.isTemporary ??
                     req?.resolvedConversation?.isTemporary ??
@@ -3090,7 +3091,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         // Save user message BEFORE sending final event to avoid race condition
         // where client refetch happens before database is updated
         const reqCtx = {
-          messageHistoryRevision: req.resolvedConversation?.messageHistoryRevision,
+          messageHistoryRevision: req.observedHistory?.revision,
           userId: req?.user?.id,
           isTemporary:
             req?._agentEventBindingRetention?.isTemporary ??
