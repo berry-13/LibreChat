@@ -1714,6 +1714,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         idempotencyClaimToken: ownedIdempotencyClaim.claimToken,
       }),
       initialMetadata: {
+        messageHistoryRevision: req.resolvedConversation?.messageHistoryRevision,
         conversationId,
         isNewConversation: isNewConvo,
         generationProtocolVersion,
@@ -2429,7 +2430,6 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
             streamId,
             {
               responseMessageId: respMsgId,
-              messageHistoryRevision: req.resolvedConversation?.messageHistoryRevision,
               userMessage: {
                 messageId: userMsg.messageId,
                 parentMessageId: userMsg.parentMessageId,
@@ -2894,6 +2894,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
               const savedResponseMessage = await saveMessage(
                 {
                   userId,
+                  messageHistoryRevision: req.resolvedConversation?.messageHistoryRevision,
                   isTemporary:
                     req?._agentEventBindingRetention?.isTemporary ??
                     req?.resolvedConversation?.isTemporary ??
