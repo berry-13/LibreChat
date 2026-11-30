@@ -1,0 +1,15 @@
+# Insert a message into conversation history
+
+**Recommendation.** Add **Insert message after this turn** to the existing More options menu in editable conversations. Open a single inline editor between the selected turn and its replies. A per-conversation playground toggle would make repeated edits faster, but it introduces a persistent mode and leaves the insertion point ambiguous. The menu identifies the parent before the editor opens.
+
+| Desktop concept | Mobile concept |
+| --- | --- |
+| ![Inline role and message editor between a question and its replies](./add-messages-desktop.png) | ![The same editor stacked on a narrow screen](./add-messages-mobile.png) |
+
+**Interaction.** Choose User or Assistant, enter plain text, then select Insert message. Show the number of direct replies that will move before saving. Cancel restores focus to More options. After success, focus the inserted turn. Show a persistent “Manually added” attribution on inserted assistant text. Allow its author to correct its role and text later under the same history guards. Existing Edit changes an existing turn or reruns it. Insert creates a new ID and never sends a prompt. Reuse DropdownPopup, Radio, TextareaAutosize and Button from @librechat/client, plus the focus, direction and validation patterns in EditMessage.
+
+**Tree behavior.** With parent P, new turn N becomes the child of P. Every previous direct child of P becomes a child of N, including regenerated answers; deeper edges and sibling order stay intact. Retain the selected continuation by ID. Adding after a leaf appends a visible turn, and adding after a root preserves the root. Start a blank conversation through the existing composer in this first version. Consecutive turns of the same role are valid history. Do not offer rerun when the existing rerun rules cannot resolve a user prompt.
+
+**Persistence and privacy.** Build on #19194’s ownership checks, conversation lease, revision and retry strategy. Insertion needs its own idempotency key and child-reparent operation, since the deletion journal records removed IDs. Reject stale edits with a refresh and retry. Block insertion during active sends and on history protected by agent checkpoints, suspended actions or compaction. Agents use the surviving path, including the new text, on the next send. Assistant-authored inserts must never create tool calls, results, approvals or provider metadata. Assistants API conversations are outside scope. Existing shares retain their original visible message set. Require explicit share creation or refresh before inserted text becomes public.
+
+**Accounting and rollout.** Insertion creates no model call, usage transaction or cost. Include the inserted text in future context estimates and charge subsequent real requests normally. Preserve original usage on earlier turns. Recommend an administrator-controlled interface flag, default off, enforced by the server and reflected in the menu. This lets deployments opt into manually authored history deliberately.
