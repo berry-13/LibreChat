@@ -1,22 +1,26 @@
 import { coveredByCompaction, isAssistantsEndpoint } from 'librechat-data-provider';
-import type { PlaygroundState } from 'librechat-data-provider';
-import type { ClientSession, Model } from 'mongoose';
+import type { PlaygroundChange, PlaygroundResult, PlaygroundState } from 'librechat-data-provider';
+import type { Model } from 'mongoose';
 import type { IConversation, IMessage, ISharedLink } from '~/types';
 import { activeExpirationFilter } from '~/utils/retention';
 import { applySharedParents } from './shareParents';
+import { writePlayground } from './playgroundChange';
 import { getMessagesUpToTarget } from './share';
 
 export type PlaygroundScope = { user: string; conversationId: string };
 
 export interface PlaygroundMethods {
+  changePlayground(
+    scope: PlaygroundScope,
+    change: PlaygroundChange,
+    tokenCount: number,
+    fence: () => Promise<void>,
+  ): Promise<PlaygroundResult>;
   getPlayground(scope: PlaygroundScope): Promise<PlaygroundState | null>;
 }
 
 export function createPlaygroundMethods(mongoose: typeof import('mongoose')): PlaygroundMethods {
-  async function getPlayground(
-    scope: PlaygroundScope,
-    session: ClientSession | null = null,
-  ): Promise<PlaygroundState | null> {
+  async function getPlayground(scope: PlaygroundScope): Promise<PlaygroundState | null> {
     const Conversation = mongoose.models.Conversation as Model<IConversation>;
     const Message = mongoose.models.Message as Model<IMessage>;
     const Share = mongoose.models.SharedLink as Model<ISharedLink>;
@@ -27,7 +31,6 @@ export function createPlaygroundMethods(mongoose: typeof import('mongoose')): Pl
       .select(
         'endpoint endpointType messageHistoryRevision agentEventActor agentEventActorSuspension subagentThread +messageDeletionInProgress',
       )
-      .session(session)
       .lean();
     if (!conversation) return null;
     const state: PlaygroundState = {
@@ -51,7 +54,6 @@ export function createPlaygroundMethods(mongoose: typeof import('mongoose')): Pl
     if (conversation.messageDeletionInProgress) return { ...state, reason: 'conversation_busy' };
     const rows = await Message.find({ ...scope, ...activeExpirationFilter<IMessage>() })
       .select('messageId parentMessageId playgroundOrigin endpoint summary')
-      .session(session)
       .lean();
     if (rows.some((row) => isAssistantsEndpoint(row.endpoint)))
       return { ...state, reason: 'assistants_history_locked' };
@@ -61,7 +63,6 @@ export function createPlaygroundMethods(mongoose: typeof import('mongoose')): Pl
       'content.type': 'summary',
     })
       .select('messageId parentMessageId content')
-      .session(session)
       .lean();
     state.covered = [...coveredByCompaction([...rows, ...summaries])];
     const manual = rows.filter((row) => row.playgroundOrigin === true);
@@ -73,7 +74,6 @@ export function createPlaygroundMethods(mongoose: typeof import('mongoose')): Pl
       ...activeExpirationFilter<ISharedLink>(),
     })
       .select('messages targetMessageId fixedMessageSet publicParents')
-      .session(session)
       .lean();
     const byId = new Map(rows.map((row) => [String(row._id), row]));
     const shared = new Set<string>();
@@ -93,5 +93,9 @@ export function createPlaygroundMethods(mongoose: typeof import('mongoose')): Pl
     }
     return { ...state, shared: [...shared] };
   }
-  return { getPlayground };
+  return {
+    getPlayground,
+    changePlayground: (scope, change, tokenCount, fence) =>
+      writePlayground(mongoose, scope, change, tokenCount, () => getPlayground(scope), fence),
+  };
 }
