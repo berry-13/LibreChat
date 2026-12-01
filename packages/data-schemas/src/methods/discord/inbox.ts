@@ -110,17 +110,19 @@ export function createDiscordInboxStorage(
         if (row.state === 'expired' || row.expiresAt <= now) return { ok: false, code: 'expired' };
         return { ok: true, duplicate: true };
       };
-      const stored = await previous();
+      const [stored] = await Promise.all([
+        previous(),
+        model.updateMany(
+          {
+            ...scope,
+            state: { $in: ['queued', 'processing', 'reply'] },
+            expiresAt: { $lte: now },
+            applicationSlot: { $exists: true },
+          },
+          { $set: { state: 'expired' }, $unset: discordInboxRelease },
+        ),
+      ]);
       if (stored) return stored;
-      await model.updateMany(
-        {
-          ...scope,
-          state: { $in: ['queued', 'processing', 'reply'] },
-          expiresAt: { $lte: now },
-          applicationSlot: { $exists: true },
-        },
-        { $set: { state: 'expired' }, $unset: discordInboxRelease },
-      );
       // Retry an index collision a bounded number of times before asking the ingress to retry.
       for (let attempt = 0; attempt < 8; attempt++) {
         const [applications, actors, channels] = await Promise.all([

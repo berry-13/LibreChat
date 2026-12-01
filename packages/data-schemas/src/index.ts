@@ -273,3 +273,6 @@ export type {
   ConversationMetadataMethods,
   ConversationMetadataScope,
 } from './methods/conversationMetadata';
+
+export { createDiscordAdmissionLookup } from './methods/discord/admission';
+export type { DiscordApplicationAuthority } from './methods/discord/admission';
