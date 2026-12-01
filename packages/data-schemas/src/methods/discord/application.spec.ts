@@ -100,6 +100,7 @@ describe.each(['standalone', 'replica set'])(
           _id: input.applicationId,
           tenantId,
           createdBy: owner,
+          generation: input.operationId,
           revision: input.operationId,
           pendingUntil: new Date(Date.now() + 60000),
         });
@@ -119,6 +120,7 @@ describe.each(['standalone', 'replica set'])(
           _id: input.applicationId,
           tenantId,
           createdBy: owner,
+          generation: previous,
           revision: previous,
           pendingUntil: new Date(Date.now() + 60_000),
         });

@@ -12,6 +12,7 @@ export * from './schema';
 export * from './utils';
 export * from './roles/changes';
 export { createModels } from './models';
+export { createDiscordGuildStorage } from './methods/discord/guild';
 export { createDiscordApplicationStorage } from './methods/discord/application';
 export { createSlackWorkspaceStorage } from './methods/slackWorkspace';
 export { createSlackRouteStorage } from './methods/slackRoute';
