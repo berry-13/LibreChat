@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useRecoilValue } from 'recoil';
 import { useToastContext } from '@librechat/client';
-import { Constants } from 'librechat-data-provider';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Constants, isAssistantsEndpoint } from 'librechat-data-provider';
 import { Pen, Pin, Info, Trash, Archive, CopyPlus, ArchiveRestore } from 'lucide-react';
 import type { TConversation } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
@@ -19,6 +19,7 @@ import {
 import { findConvoInAllQueries, isTemporaryConversation, hasRealTitle } from '~/utils';
 import useOpenConversationId from '~/hooks/Conversations/useOpenConversationId';
 import DeleteButton from '~/components/Conversations/ConvoOptions/DeleteButton';
+import { usePlayground } from '~/components/Chat/Playground/usePlayground';
 import { useLocalize, useNavigateToConvo, useNewConvo } from '~/hooks';
 import { useChatSettings } from '~/Providers/ChatSettingsContext';
 import useProjectMenuItem from '~/hooks/Chat/useProjectMenuItem';
@@ -93,6 +94,15 @@ export default function useChatOptions({
   const title = current?.title ?? '';
   const isTemporary = isTemporaryConversation(current);
   const isGenerating = activeJobs?.activeJobIds?.includes(conversationId) === true;
+  const playground = usePlayground(
+    conversationId,
+    !!conversationId &&
+      conversationId === routeConversationId &&
+      !readOnly &&
+      startupConfig?.interface?.playground === true &&
+      !isAssistantsEndpoint(current?.endpointType ?? current?.endpoint),
+    isMenuOpen,
+  );
   /** The sidebar's rule: a running chat can only be renamed where the deployment can protect
    *  the manual title from the pending generated one. */
   const canRename =
@@ -235,6 +245,17 @@ export default function useChatOptions({
   ];
 
   const items: t.MenuItemProps[] = [
+    ...(playground.offered
+      ? [
+          {
+            id: 'conversation-playground',
+            label: localize('com_ui_playground'),
+            ariaChecked: playground.active,
+            disabled: playground.disabled || (!playground.active && isGenerating),
+            onClick: playground.toggle,
+          },
+        ]
+      : []),
     ...sharedItems,
     { separate: true },
     {
@@ -286,7 +307,7 @@ export default function useChatOptions({
   ];
 
   return {
-    show: exportShare.show,
+    show: exportShare.show || playground.offered,
     items: readOnly ? sharedItems : items,
     hasSharedLink: exportShare.hasSharedLink,
     dialogs: exportShare.show ? (

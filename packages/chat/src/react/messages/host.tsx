@@ -208,6 +208,7 @@ export type MessageUsageProps = {
  * yet, by augmenting `@librechat/chat/react`.
  */
 export interface MessagesHost {
+  renderPlaygroundGap?: (message: TMessage) => ReactNode;
   renderDeleteDialog?: (props: {
     conversation: TConversation;
     messageId: string;

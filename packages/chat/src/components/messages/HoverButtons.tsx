@@ -429,16 +429,19 @@ const Toolbar: NamedExoticComponent<ToolbarProps> = memo(function Toolbar({
       )}
 
       {/* Edit Button */}
-      {!isSubagentThreadReadOnly && isEditableEndpoint && !hideEditButton && (
-        <HoverButton
-          id={`edit-${message.messageId}`}
-          onClick={onEdit}
-          title={localize('com_ui_edit')}
-          icon={icons.edit}
-          isActive={isEditing}
-          isLast={isLast}
-        />
-      )}
+      {!isSubagentThreadReadOnly &&
+        isEditableEndpoint &&
+        !message.playgroundOrigin &&
+        !hideEditButton && (
+          <HoverButton
+            id={`edit-${message.messageId}`}
+            onClick={onEdit}
+            title={localize('com_ui_edit')}
+            icon={icons.edit}
+            isActive={isEditing}
+            isLast={isLast}
+          />
+        )}
 
       {/* Regenerate Button: mounted for as long as the row has a rerun to offer, and concealed
           while a run is in flight. Every row loses and regains its rerun together when a run

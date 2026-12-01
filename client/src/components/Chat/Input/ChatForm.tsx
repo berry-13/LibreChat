@@ -76,10 +76,12 @@ import { useTargetContext } from '~/Providers/TargetContext';
 import useAttachTarget from '~/hooks/Input/useAttachTarget';
 import { handedComposerFilesFamily } from '~/store/handoff';
 import { chatDirectionAtom } from '~/store/chatDirection';
+import { activePlayground } from '../Playground/state';
 import ProjectLandingChip from '../ProjectLandingChip';
 import useHasAccess from '~/hooks/Roles/useHasAccess';
 import useDictation from '~/hooks/Input/useDictation';
 import { lazyWithRecovery } from '~/lib/assets/lazy';
+import PlaygroundBar from '../Playground/Bar';
 import TextareaHeader from './TextareaHeader';
 import { composerTextareaId } from '~/common';
 import AutoPlayAudio from './AutoPlayAudio';
@@ -255,7 +257,9 @@ const ChatForm = memo(function ChatForm({
    */
   const quotesEnabled = useMemo(() => !isAssistantsEndpoint(endpoint), [endpoint]);
 
-  const disableInputs = !!requiresKey;
+  const playgroundId = useAtomValue(activePlayground);
+  const playground = !!conversationId && conversationId === playgroundId;
+  const disableInputs = !!requiresKey || playground;
 
   /** Skipped on touchscreens so a tap does not raise the keyboard. */
   const focusTextArea = useCallback(() => {
@@ -553,12 +557,13 @@ const ChatForm = memo(function ChatForm({
    * than start a turn the paused run would drop. */
   const dictationAsk = useCallback<TAskFunction>(
     (props) => {
+      if (playground) return;
       if (dictationAnswerModeActive && submitAnswerText(props.text)) {
         return;
       }
       return submitMessage({ text: props.text });
     },
-    [dictationAnswerModeActive, submitAnswerText, submitMessage],
+    [dictationAnswerModeActive, submitAnswerText, submitMessage, playground],
   );
   const dictation = useDictation({
     ask: dictationAsk,
@@ -697,7 +702,7 @@ const ChatForm = memo(function ChatForm({
    *  for typed, dictated, and shortcut-bound submissions. */
   const submitComposerText = useCallback(
     (data: { text: string }): false | void =>
-      !target.ready || routePending
+      playground || !target.ready || routePending
         ? false
         : submitFromComposer(
             {
@@ -714,248 +719,251 @@ const ChatForm = memo(function ChatForm({
             },
             data,
           ),
-    [answerMode, steering, submitMessage, methods, index, target.ready, routePending],
+    [answerMode, steering, submitMessage, methods, index, target.ready, routePending, playground],
   );
 
   return (
-    <ComposerFrame
-      onSubmit={methods.handleSubmit((data) => {
-        if (!isPreparingFromUrl && submitComposerText(data) !== false) {
-          clearSettingsError();
+    <>
+      {index === 0 && <PlaygroundBar conversationId={conversationId} />}
+      <ComposerFrame
+        onSubmit={methods.handleSubmit((data) => {
+          if (!isPreparingFromUrl && submitComposerText(data) !== false) {
+            clearSettingsError();
+          }
+        })}
+        direction={chatDirection}
+        maximizeChatSpace={maximizeChatSpace}
+        clearanceClassName={bottomClearance}
+        focused={isTextAreaFocused}
+        isTemporary={isTemporary}
+        surfaceRef={composerBoxRef}
+        onFocusDraft={focusTextArea}
+        /* Primary composer owns the selection popup so split-view doesn't double it. */
+        quote={index === 0 && quotesEnabled && <QuoteButton conversationId={conversationId} />}
+        queue={
+          steering.enabled && (
+            <Queue
+              steering={steering}
+              conversationId={conversationId}
+              onRestoreToComposer={restoreReclaimedSteer}
+              canRestoreToComposer={canRestoreToComposer}
+              onStartNewChat={startQueuedInNewChat}
+            />
+          )
         }
-      })}
-      direction={chatDirection}
-      maximizeChatSpace={maximizeChatSpace}
-      clearanceClassName={bottomClearance}
-      focused={isTextAreaFocused}
-      isTemporary={isTemporary}
-      surfaceRef={composerBoxRef}
-      onFocusDraft={focusTextArea}
-      /* Primary composer owns the selection popup so split-view doesn't double it. */
-      quote={index === 0 && quotesEnabled && <QuoteButton conversationId={conversationId} />}
-      queue={
-        steering.enabled && (
-          <Queue
-            steering={steering}
-            conversationId={conversationId}
-            onRestoreToComposer={restoreReclaimedSteer}
-            canRestoreToComposer={canRestoreToComposer}
-            onStartNewChat={startQueuedInNewChat}
-          />
-        )
-      }
-      contextRail={
-        project || codeWorkspace.visible ? (
+        contextRail={
+          project || codeWorkspace.visible ? (
+            <>
+              {project ? <ProjectLandingChip project={project} /> : null}
+              {codeWorkspace.visible ? (
+                <div className="min-w-0">
+                  <Suspense fallback={null}>
+                    <CodeWorkspaceMenu
+                      setConversation={setConversation}
+                      workspace={codeWorkspace}
+                      disabled={disableInputs || isSubmitting}
+                    />
+                  </Suspense>
+                </div>
+              ) : null}
+            </>
+          ) : undefined
+        }
+        popovers={
           <>
-            {project ? <ProjectLandingChip project={project} /> : null}
-            {codeWorkspace.visible ? (
-              <div className="min-w-0">
-                <Suspense fallback={null}>
-                  <CodeWorkspaceMenu
-                    setConversation={setConversation}
-                    workspace={codeWorkspace}
-                    disabled={disableInputs || isSubmitting}
-                  />
-                </Suspense>
-              </div>
-            ) : null}
+            {routed && (
+              <Suspense fallback={null}>
+                <Mention
+                  index={index}
+                  popoverAtom={plusPopoverAtom}
+                  newConversation={generateConversation}
+                  textAreaRef={textAreaRef}
+                  commandChar="+"
+                  placeholder="com_ui_add_model_preset"
+                  includeAssistants={false}
+                />
+              </Suspense>
+            )}
+            {(routed || retargets) && (
+              <Suspense fallback={null}>
+                <Mention
+                  index={index}
+                  popoverAtom={mentionPopoverAtom}
+                  newConversation={newConversation}
+                  textAreaRef={textAreaRef}
+                  inPlace={!routed}
+                />
+              </Suspense>
+            )}
+            <Suspense fallback={null}>
+              <PromptsCommand index={index} textAreaRef={textAreaRef} submitPrompt={submitPrompt} />
+            </Suspense>
+            {index === 0 && (
+              <Suspense fallback={null}>
+                <AskUserQuestionPopover conversationId={conversationId} textAreaRef={textAreaRef} />
+              </Suspense>
+            )}
+            {index === 0 && conversationId != null && (
+              <PendingToolApprovalPanel
+                conversationId={conversationId}
+                triggerRef={approvalTriggerRef}
+              />
+            )}
+            <Suspense fallback={null}>
+              <SkillsCommand
+                index={index}
+                textAreaRef={textAreaRef}
+                conversationId={conversationId}
+                agentId={conversation?.agent_id}
+              />
+            </Suspense>
           </>
-        ) : undefined
-      }
-      popovers={
-        <>
-          {routed && (
-            <Suspense fallback={null}>
-              <Mention
-                index={index}
-                popoverAtom={plusPopoverAtom}
-                newConversation={generateConversation}
-                textAreaRef={textAreaRef}
-                commandChar="+"
-                placeholder="com_ui_add_model_preset"
-                includeAssistants={false}
-              />
-            </Suspense>
-          )}
-          {(routed || retargets) && (
-            <Suspense fallback={null}>
-              <Mention
-                index={index}
-                popoverAtom={mentionPopoverAtom}
-                newConversation={newConversation}
-                textAreaRef={textAreaRef}
-                inPlace={!routed}
-              />
-            </Suspense>
-          )}
-          <Suspense fallback={null}>
-            <PromptsCommand index={index} textAreaRef={textAreaRef} submitPrompt={submitPrompt} />
-          </Suspense>
-          {index === 0 && (
-            <Suspense fallback={null}>
-              <AskUserQuestionPopover conversationId={conversationId} textAreaRef={textAreaRef} />
-            </Suspense>
-          )}
-          {index === 0 && conversationId != null && (
-            <PendingToolApprovalPanel
-              conversationId={conversationId}
-              triggerRef={approvalTriggerRef}
-            />
-          )}
-          <Suspense fallback={null}>
-            <SkillsCommand
-              index={index}
-              textAreaRef={textAreaRef}
-              conversationId={conversationId}
-              agentId={conversation?.agent_id}
-            />
-          </Suspense>
-        </>
-      }
-      hints={
-        <Hints
-          index={index}
-          enterToSend={enterToSend}
-          hasText={(textValue?.trim() ?? '') !== ''}
-          isSubmitting={isSubmitting}
-          duringRunActive={steering.duringRunActive}
-          canControlGeneration={steering.canControlGeneration}
-          duringRunAction={steering.effectiveAction}
-          /* A staged reasoning choice forces the message to queue, and the
+        }
+        hints={
+          <Hints
+            index={index}
+            enterToSend={enterToSend}
+            hasText={(textValue?.trim() ?? '') !== ''}
+            isSubmitting={isSubmitting}
+            duringRunActive={steering.duringRunActive}
+            canControlGeneration={steering.canControlGeneration}
+            duringRunAction={steering.effectiveAction}
+            /* A staged reasoning choice forces the message to queue, and the
            send-now chord then queues too; do not advertise it. */
-          canSteer={steering.canSteer && steering.pendingReasoningOverride == null}
-          answerModeActive={answerMode.active}
-          uploadingCount={uploadingCount}
-          idleActions={idleActions}
-        />
-      }
-    >
-      <TextareaHeader addedConvo={addedConvo} setAddedConvo={setAddedConvo} />
-      <Tray
-        items={composerItems}
-        focusComposer={focusTextArea}
-        conversation={conversation}
-        files={files}
-        setFiles={setFiles}
-        setFilesLoading={setFilesLoading}
-        index={index}
-        isPastedTextFile={isPastedTextFile}
-        isPasteActionPending={isPasteActionPending}
-        onEditPastedText={pastedTextEdit.openEditor}
-        onMovePastedTextInline={pastedTextEdit.moveInline}
-      />
-      <PastedTextDialog
-        edit={pastedTextEdit.editing}
-        onClose={pastedTextEdit.closeEditor}
-        onSave={pastedTextEdit.saveEdit}
-      />
-      {endpoint && (
-        <ComposerField
-          textAreaRef={textAreaRef as React.MutableRefObject<HTMLTextAreaElement | null>}
-          inputRef={ref}
-          value={textValue ?? ''}
-          listening={listening}
-          dictationActive={dictation.active}
-          locked={answerMode.composerLocked}
-          ariaLabel={localize('com_ui_message_input')}
-          textareaProps={{
-            ...registerProps,
-            dir: textDirection,
-            disabled:
-              disableInputs || isNotAppendable || answerMode.composerLocked || isPreparingFromUrl,
-            onPaste: handlePaste,
-            onKeyDown: (e) => {
-              // Answer mode consumes option-navigation keys from the
-              // empty composer; everything else follows the normal path.
-              if (answerMode.handleComposerKeyDown(e)) {
-                return;
-              }
-              handleKeyDown(e);
-            },
-            onKeyUp: handleKeyUp,
-            onCompositionStart: handleCompositionStart,
-            onCompositionEnd: handleCompositionEnd,
-            id: composerTextareaId(index),
-            tabIndex: 0,
-            'data-testid': 'text-input',
-            onFocus: handleTextareaFocus,
-            onBlur: handleTextareaBlur,
-            'aria-describedby': cn(
-              composerHintId(index),
-              (codeWorkspace.state === 'choose' || codeWorkspace.state === 'missing') &&
-                `code-workspace-hint-${index}`,
-            ),
-          }}
-        />
-      )}
-      {target.failed && (
-        <p role="alert" className="text-text-secondary px-5 pb-2 text-sm">
-          {localize(targetFailureKey(target))}{' '}
-          <button type="button" className="underline" onClick={target.retry}>
-            {localize('com_ui_retry')}
-          </button>
-        </p>
-      )}
-      {(isPreparingFromUrl || urlSettingsError) && (
-        <p role="status" className="text-text-secondary px-5 pb-2 text-sm">
-          {localize(urlSettingsError ? 'com_ui_url_settings_failed' : 'com_ui_sending')}
-        </p>
-      )}
-      {(codeWorkspace.state === 'choose' || codeWorkspace.state === 'missing') && (
-        <p
-          id={`code-workspace-hint-${index}`}
-          role="status"
-          className="text-text-secondary px-5 pb-2 text-sm"
-        >
-          {localize('com_error_code_workspace_required')}
-        </p>
-      )}
-      {/* The composer is what keeps MCP connection and authorization state
-          current wherever its ephemeral tools apply; the Agent Builder's
-          tool library reads the same cache, so without this a server it
-          lists reads as unknown and offers to connect instead of toggling. */}
-      <BadgeRowProvider
-        conversationId={conversationId}
-        specName={conversation?.spec}
-        isSubmitting={isSubmitting}
-        observeToolAuthorization={showTools}
+            canSteer={steering.canSteer && steering.pendingReasoningOverride == null}
+            answerModeActive={answerMode.active}
+            uploadingCount={uploadingCount}
+            idleActions={idleActions}
+          />
+        }
       >
-        <Bar
-          index={index}
-          disabled={disableInputs}
-          agentId={conversation?.agent_id}
-          /* The RAW endpoint, not the effective type above: the attach
-             destinations resolve the provider from its name, so a
-             custom endpoint reduced to `custom` loses the uploads its
-             provider actually takes (OpenRouter's video and audio).
-             `endpointType` beside it carries the resolved type. */
-          endpoint={conversation?.endpoint}
-          endpointType={attachTarget.endpointType}
-          endpointFileConfig={attachTarget.endpointFileConfig}
-          useResponsesApi={attachTarget.useResponsesApi}
-          conversationId={conversationId}
+        <TextareaHeader addedConvo={addedConvo} setAddedConvo={setAddedConvo} />
+        <Tray
+          items={composerItems}
+          focusComposer={focusTextArea}
           conversation={conversation}
           files={files}
           setFiles={setFiles}
           setFilesLoading={setFilesLoading}
-          canAttach={attachTarget.canAttach}
-          anchorRef={composerBoxRef}
-          showTools={showTools}
-          isSubmitting={isSubmitting}
-          showSpeech={SpeechToText}
-          speechDisabled={speechDisabled}
-          dictation={dictation}
-          approvalSlot={approvalSlot}
-          actionSlot={actionSlot}
-          hasAddedConversation={addedConvo != null}
+          index={index}
+          isPastedTextFile={isPastedTextFile}
+          isPasteActionPending={isPasteActionPending}
+          onEditPastedText={pastedTextEdit.openEditor}
+          onMovePastedTextInline={pastedTextEdit.moveInline}
         />
-        <Suspense fallback={null}>
-          <ToolDialogs />
-        </Suspense>
-      </BadgeRowProvider>
-      {/* Reads main chat's run and owns the page's one audio element. */}
-      {routed && TextToSpeech && automaticPlayback && <AutoPlayAudio index={index} />}
-    </ComposerFrame>
+        <PastedTextDialog
+          edit={pastedTextEdit.editing}
+          onClose={pastedTextEdit.closeEditor}
+          onSave={pastedTextEdit.saveEdit}
+        />
+        {endpoint && (
+          <ComposerField
+            textAreaRef={textAreaRef as React.MutableRefObject<HTMLTextAreaElement | null>}
+            inputRef={ref}
+            value={textValue ?? ''}
+            listening={listening}
+            dictationActive={dictation.active}
+            locked={answerMode.composerLocked}
+            ariaLabel={localize('com_ui_message_input')}
+            textareaProps={{
+              ...registerProps,
+              dir: textDirection,
+              disabled:
+                disableInputs || isNotAppendable || answerMode.composerLocked || isPreparingFromUrl,
+              onPaste: handlePaste,
+              onKeyDown: (e) => {
+                // Answer mode consumes option-navigation keys from the
+                // empty composer; everything else follows the normal path.
+                if (answerMode.handleComposerKeyDown(e)) {
+                  return;
+                }
+                handleKeyDown(e);
+              },
+              onKeyUp: handleKeyUp,
+              onCompositionStart: handleCompositionStart,
+              onCompositionEnd: handleCompositionEnd,
+              id: composerTextareaId(index),
+              tabIndex: 0,
+              'data-testid': 'text-input',
+              onFocus: handleTextareaFocus,
+              onBlur: handleTextareaBlur,
+              'aria-describedby': cn(
+                composerHintId(index),
+                (codeWorkspace.state === 'choose' || codeWorkspace.state === 'missing') &&
+                  `code-workspace-hint-${index}`,
+              ),
+            }}
+          />
+        )}
+        {target.failed && (
+          <p role="alert" className="text-text-secondary px-5 pb-2 text-sm">
+            {localize(targetFailureKey(target))}{' '}
+            <button type="button" className="underline" onClick={target.retry}>
+              {localize('com_ui_retry')}
+            </button>
+          </p>
+        )}
+        {(isPreparingFromUrl || urlSettingsError) && (
+          <p role="status" className="text-text-secondary px-5 pb-2 text-sm">
+            {localize(urlSettingsError ? 'com_ui_url_settings_failed' : 'com_ui_sending')}
+          </p>
+        )}
+        {(codeWorkspace.state === 'choose' || codeWorkspace.state === 'missing') && (
+          <p
+            id={`code-workspace-hint-${index}`}
+            role="status"
+            className="text-text-secondary px-5 pb-2 text-sm"
+          >
+            {localize('com_error_code_workspace_required')}
+          </p>
+        )}
+        {/* The composer is what keeps MCP connection and authorization state
+          current wherever its ephemeral tools apply; the Agent Builder's
+          tool library reads the same cache, so without this a server it
+          lists reads as unknown and offers to connect instead of toggling. */}
+        <BadgeRowProvider
+          conversationId={conversationId}
+          specName={conversation?.spec}
+          isSubmitting={isSubmitting}
+          observeToolAuthorization={showTools}
+        >
+          <Bar
+            index={index}
+            disabled={disableInputs}
+            agentId={conversation?.agent_id}
+            /* The RAW endpoint, not the effective type above: the attach
+             destinations resolve the provider from its name, so a
+             custom endpoint reduced to `custom` loses the uploads its
+             provider actually takes (OpenRouter's video and audio).
+             `endpointType` beside it carries the resolved type. */
+            endpoint={conversation?.endpoint}
+            endpointType={attachTarget.endpointType}
+            endpointFileConfig={attachTarget.endpointFileConfig}
+            useResponsesApi={attachTarget.useResponsesApi}
+            conversationId={conversationId}
+            conversation={conversation}
+            files={files}
+            setFiles={setFiles}
+            setFilesLoading={setFilesLoading}
+            canAttach={attachTarget.canAttach}
+            anchorRef={composerBoxRef}
+            showTools={showTools}
+            isSubmitting={isSubmitting}
+            showSpeech={SpeechToText}
+            speechDisabled={speechDisabled}
+            dictation={dictation}
+            approvalSlot={approvalSlot}
+            actionSlot={actionSlot}
+            hasAddedConversation={addedConvo != null}
+          />
+          <Suspense fallback={null}>
+            <ToolDialogs />
+          </Suspense>
+        </BadgeRowProvider>
+        {/* Reads main chat's run and owns the page's one audio element. */}
+        {routed && TextToSpeech && automaticPlayback && <AutoPlayAudio index={index} />}
+      </ComposerFrame>
+    </>
   );
 });
 ChatForm.displayName = 'ChatForm';
