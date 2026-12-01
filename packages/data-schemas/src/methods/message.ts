@@ -1458,6 +1458,7 @@ export function createMessageMethods(
             'checkpointReservation.until': { $gt: new Date() },
           }
         : { messageId: params.messageId, user: userId };
+      identity.playgroundOrigin = { $ne: true };
       if (reservation?.fresh) {
         update.expiredAt ??= retentionOnInsert?.expiredAt ?? null;
         if (retentionOnInsert) update.isTemporary = false;
@@ -1651,6 +1652,7 @@ export function createMessageMethods(
       const Message = mongoose.models.Message as Model<IMessage>;
       const bulkOps = messages.map((message) => {
         const normalizedMessage = sanitizeMessageUpdate(message);
+        delete normalizedMessage.playgroundOrigin;
         delete normalizedMessage.snapshotOwner;
         delete normalizedMessage.privateText;
         delete normalizedMessage.privacyRevision;
@@ -1691,6 +1693,7 @@ export function createMessageMethods(
           updateOne: {
             filter: {
               messageId: message.messageId,
+              playgroundOrigin: { $ne: true },
               ...(message.user != null ? { user: message.user } : {}),
             },
             update: {
@@ -2802,10 +2805,18 @@ export function createMessageMethods(
       delete update.privateText;
       delete update.privacyRevision;
       delete update.privateTextTokens;
-      const updatedMessage = await writeMessage({ messageId, user: userId }, update, {
-        upsert: false,
-        unsetPrivateText: Object.prototype.hasOwnProperty.call(update, 'text'),
-      });
+      const protectedFields = ['text', 'content', 'isCreatedByUser', 'sender', 'parentMessageId'];
+      const changesHistory = protectedFields.some((field) =>
+        Object.prototype.hasOwnProperty.call(update, field),
+      );
+      const updatedMessage = await writeMessage(
+        { messageId, user: userId, ...(changesHistory && { playgroundOrigin: { $ne: true } }) },
+        update,
+        {
+          upsert: false,
+          unsetPrivateText: Object.prototype.hasOwnProperty.call(update, 'text'),
+        },
+      );
 
       if (!updatedMessage) {
         throw new Error('Message not found or user not authorized.');

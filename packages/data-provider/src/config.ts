@@ -3677,6 +3677,7 @@ export const isForcedTemporaryRetention = (mode?: RetentionMode | null): boolean
 export const interfaceSchema = z
   .object({
     theme: deploymentThemeSchema.optional(),
+    playground: z.boolean().default(false),
     privacyPolicy: z
       .object({
         externalUrl: linkUrlSchema.optional(),

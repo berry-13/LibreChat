@@ -1020,6 +1020,7 @@ export const tMessageTriggerSchema = z.object({
 export type TMessageTrigger = z.infer<typeof tMessageTriggerSchema>;
 
 export const tMessageSchema = z.object({
+  playgroundOrigin: z.boolean().optional(),
   messageId: z.string(),
   endpoint: z.string().optional(),
   clientId: z.string().nullable().optional(),

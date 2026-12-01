@@ -10,6 +10,7 @@ const {
 const {
   handleArtifactEdit,
   handleDeleteMessage,
+  playgroundHandler,
   GenerationJobManager,
   countTokens,
   sendFeedbackScore,
@@ -91,6 +92,23 @@ const storedMessageMutationMiddleware = [
 ];
 
 router.use(requireJwtAuth);
+const playground = {
+  lease: db,
+  getPlayground: db.getPlayground,
+  changePlayground: db.changePlayground,
+  jobs: GenerationJobManager,
+  logger,
+};
+router.get(
+  '/playground/:conversationId',
+  messageMutationMiddleware,
+  playgroundHandler(false, playground),
+);
+router.post(
+  '/playground/:conversationId',
+  storedMessageMutationMiddleware,
+  playgroundHandler(true, playground),
+);
 router.post(
   '/:conversationId/owner-text',
   createPrivateTextView({
