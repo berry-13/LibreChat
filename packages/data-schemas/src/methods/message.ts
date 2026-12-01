@@ -28,6 +28,7 @@ import { createConversationRetention } from './retention';
 import { hideTrashedMessageFiles } from './messageFiles';
 import { CLIENT_MESSAGE_SELECT } from './messageSelect';
 import { tenantStorage } from '~/config/tenantContext';
+import { applySharedParents } from './shareParents';
 import { createAclEntryMethods } from './aclEntry';
 import { historyLeaseKey } from '~/utils/lease';
 import logger from '~/config/winston';
@@ -4637,7 +4638,7 @@ export function createMessageMethods(
     }
     const children = await Message.distinct('_id', { ...scope, parentMessageId: messageId });
     const links = await Share.find({ ...scope, messages: { $in: [row._id, ...children] } })
-      .select('messages targetMessageId fixedMessageSet')
+      .select('messages targetMessageId fixedMessageSet publicParents')
       .lean();
     const linkedIds = new Set(links.flatMap((link) => link.messages.map(String)));
     const rows = linkedIds.size
@@ -4651,11 +4652,27 @@ export function createMessageMethods(
         const item = byId.get(String(id));
         return item ? [item] : [];
       });
+      const published = applySharedParents(ordered, link.publicParents);
       const visible =
         link.targetMessageId && !link.fixedMessageSet
-          ? getMessagesUpToTarget(ordered, link.targetMessageId)
-          : ordered;
+          ? getMessagesUpToTarget(published, link.targetMessageId)
+          : published;
       const surviving = visible.filter((item) => item.messageId !== messageId);
+      const publicParent = published.find((item) => item.messageId === messageId)?.parentMessageId;
+      const publicParents = link.publicParents?.flatMap(
+        (edge: { messageId: string; parentMessageId: string }) =>
+          edge.messageId === messageId
+            ? []
+            : [
+                {
+                  ...edge,
+                  parentMessageId:
+                    edge.parentMessageId === messageId
+                      ? (publicParent ?? parentMessageId)
+                      : edge.parentMessageId,
+                },
+              ],
+      );
       const retained = [...sharedFileIds(surviving)];
       await fence?.();
       const changed = await Share.updateOne(
@@ -4667,7 +4684,11 @@ export function createMessageMethods(
         },
         {
           $inc: { __v: 1 },
-          $set: { messages: surviving.map((item) => item._id), fixedMessageSet: true },
+          $set: {
+            messages: surviving.map((item) => item._id),
+            fixedMessageSet: true,
+            ...(publicParents && { publicParents }),
+          },
           $pull: { fileSnapshots: { file_id: { $nin: retained } } },
         },
       );
