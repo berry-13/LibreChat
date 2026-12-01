@@ -1,10 +1,8 @@
 import { channelSnowflakeSchema } from 'librechat-data-provider';
 import type { ApplicationRecord } from '~/models/discord/application';
-import { getTenantId, SYSTEM_TENANT_ID } from '~/config/tenantContext';
 import { createApplicationModel } from '~/models/discord/application';
 import { createChannelIndexGate } from '../channelIndexes';
-import { isResponseScopeClosed } from '../responseScope';
-import { createUserModel } from '~/models/user';
+import { active, tenant } from './authority';
 
 interface Credentials {
   botUserId: string;
@@ -16,6 +14,7 @@ interface Credentials {
 
 interface Application {
   applicationId: string;
+  generation: string;
   createdBy: string;
   revision: string;
   botUserId: string;
@@ -33,6 +32,7 @@ function metadata(record: ApplicationRecord): Application {
   }
   return {
     applicationId: record._id,
+    generation: record.generation,
     createdBy: record.createdBy,
     revision: record.revision,
     botUserId: record.botUserId,
@@ -45,23 +45,6 @@ function metadata(record: ApplicationRecord): Application {
 export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
   const applications = createApplicationModel(db);
   const ready = createChannelIndexGate(() => [applications]);
-  function tenant() {
-    const id = getTenantId();
-    if (id === SYSTEM_TENANT_ID) throw new TypeError('Discord application requires tenant scope');
-    return id || undefined;
-  }
-  async function active(userId: string, tenantId?: string) {
-    if (!db.isValidObjectId(userId)) return false;
-    const [user, closed] = await Promise.all([
-      createUserModel(db).exists({
-        _id: userId,
-        tenantId: tenantId ?? null,
-        agentTriggerDeletionStartedAt: { $exists: false },
-      }),
-      isResponseScopeClosed(db, { userId, tenantId }, ''),
-    ]);
-    return user != null && !closed;
-  }
   return {
     async read(applicationId: string): Promise<Application | null> {
       channelSnowflakeSchema.parse(applicationId);
@@ -73,7 +56,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
         })
         .read('primary')
         .lean();
-      return row && (await active(row.createdBy, row.tenantId)) ? metadata(row) : null;
+      return row && (await active(db, row.createdBy, row.tenantId)) ? metadata(row) : null;
     },
     async configure(input: {
       applicationId: string;
@@ -111,7 +94,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
         ...(credentials.name == null ? {} : { name: credentials.name }),
       };
       await ready();
-      if (!(await active(actorId, tenantId))) return { ok: false, code: 'owner_unavailable' };
+      if (!(await active(db, actorId, tenantId))) return { ok: false, code: 'owner_unavailable' };
       if (expectedRevision !== undefined) {
         const current = await applications
           .findOne({ ...partition, revision: expectedRevision, pendingUntil: { $exists: false } })
@@ -121,11 +104,11 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
           const prior = await applications
             .findOne({ ...partition, revision, pendingUntil: { $exists: false } })
             .lean();
-          return prior && (await active(prior.createdBy, tenantId))
+          return prior && (await active(db, prior.createdBy, tenantId))
             ? { ok: true, application: metadata(prior) }
             : { ok: false, code: 'changed' };
         }
-        if (current.createdBy !== actorId && !(await active(current.createdBy, tenantId)))
+        if (current.createdBy !== actorId && !(await active(db, current.createdBy, tenantId)))
           return { ok: false, code: 'owner_unavailable' };
         const updated = await applications
           .findOneAndUpdate(
@@ -162,6 +145,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
           _id: applicationId,
           tenantId,
           createdBy: actorId,
+          generation: revision,
           revision,
           pendingUntil: new Date(Date.now() + claimTtlMs),
         });
@@ -186,7 +170,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
           if (acquired.matchedCount !== 1) return { ok: false, code: 'claim_expired' };
         } else if (prior.revision !== revision) return { ok: false, code: 'claim_pending' };
       }
-      if (!(await active(actorId, tenantId))) {
+      if (!(await active(db, actorId, tenantId))) {
         await applications.deleteOne({ ...partition, revision, pendingUntil: { $exists: true } });
         return { ok: false, code: 'owner_unavailable' };
       }
@@ -205,7 +189,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
       if (current) return { ok: true, application: metadata(current) };
       return {
         ok: false,
-        code: (await active(actorId, tenantId)) ? 'claim_expired' : 'owner_unavailable',
+        code: (await active(db, actorId, tenantId)) ? 'claim_expired' : 'owner_unavailable',
       };
     },
   };

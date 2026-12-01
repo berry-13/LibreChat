@@ -100,6 +100,7 @@ describe.each(['standalone', 'replica set'])(
           _id: input.applicationId,
           tenantId,
           createdBy: owner,
+          generation: input.operationId,
           revision: input.operationId,
           pendingUntil: new Date(Date.now() + 60000),
         });
@@ -119,6 +120,7 @@ describe.each(['standalone', 'replica set'])(
           _id: input.applicationId,
           tenantId,
           createdBy: owner,
+          generation: previous,
           revision: previous,
           pendingUntil: new Date(Date.now() + 60_000),
         });
@@ -155,16 +157,19 @@ describe.each(['standalone', 'replica set'])(
         });
         expect(await model.exists({ _id: input.applicationId })).toBeNull();
       }));
-    it('erases an unpartitioned installation when the owner tenant is an empty string', async () => {
-      const user = new mongoose.Types.ObjectId();
-      await db.models.User.collection.insertOne({ _id: user });
-      await tenantStorage.run({ tenantId: undefined }, async () => {
-        const input = { ...request(), actorId: String(user) };
-        await expect(storage.configure(input)).resolves.toMatchObject({ ok: true });
-        await eraseChannelPersistenceForUser(db, { userId: String(user), tenantId: '' });
-        await expect(storage.read(input.applicationId)).resolves.toBeNull();
-      });
-    });
+    it.each([{}, { tenantId: '' }])(
+      'erases an unpartitioned installation for owner %j',
+      async (partition) => {
+        const user = new mongoose.Types.ObjectId();
+        await db.models.User.collection.insertOne({ _id: user, ...partition });
+        await tenantStorage.run({ tenantId: undefined }, async () => {
+          const input = { ...request(), actorId: String(user) };
+          await expect(storage.configure(input)).resolves.toMatchObject({ ok: true });
+          await eraseChannelPersistenceForUser(db, { userId: String(user), tenantId: '' });
+          await expect(storage.read(input.applicationId)).resolves.toBeNull();
+        });
+      },
+    );
 
     it('hides grants on owner closure and erases their credentials', () =>
       tenant(async () => {
