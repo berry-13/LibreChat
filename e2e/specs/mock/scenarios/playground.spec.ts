@@ -9,14 +9,6 @@ import {
 } from '../helpers';
 
 async function open(page: Page) {
-  await page.route('**/api/config', async (route) => {
-    const response = await route.fetch();
-    const config = await response.json();
-    await route.fulfill({
-      response,
-      json: { ...config, interface: { ...config.interface, playground: true } },
-    });
-  });
   await page.goto(NEW_CHAT_PATH);
   await selectMockEndpoint(page, { label: 'Mock Provider A', model: 'mock-model-a' });
   expect(
@@ -99,14 +91,6 @@ test('inserting an assistant turn submits the selected gap without a generation 
     )
       generations.push(request.url());
   });
-  await page.route('**/api/messages/playground/*', (route) =>
-    route.fulfill({
-      json:
-        route.request().method() === 'POST'
-          ? { messageId: 'manual-reply' }
-          : { revision: 'previous', covered: [], manual: [], shared: [] },
-    }),
-  );
   await page.locator('#export-menu-button').click();
   await page.getByRole('menuitemcheckbox', { name: 'Playground mode' }).click();
   const gap = messagesView(page).getByRole('button', { name: 'Insert message' }).first();
@@ -121,7 +105,7 @@ test('inserting an assistant turn submits the selected gap without a generation 
   await editor.getByRole('button', { name: 'Insert message' }).click();
   expect((await request).postDataJSON()).toEqual({
     requestId: expect.any(String),
-    revision: 'previous',
+    revision: null,
     action: 'insert',
     parentMessageId: parent,
     role: 'assistant',
@@ -129,5 +113,7 @@ test('inserting an assistant turn submits the selected gap without a generation 
   });
   await expect(editor).toHaveCount(0);
   await page.getByRole('button', { name: 'Exit playground' }).click();
+  await page.reload();
+  await expect(messagesView(page).getByText('Keep the route under five miles.', { exact: true })).toBeVisible();
   expect(generations).toEqual([]);
 });
