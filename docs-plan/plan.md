@@ -1,43 +1,69 @@
-# Discord on dev
+# Discord rebuild on dev
 
-Rebuild from origin/dev at a0b5aec16. Use 828880b09 as a behavioral reference. After fetching, dev has 549 unique commits and the integration tip has 99. The merge-base diff is 374 files, +68,896/-1,165. The UI PRs landed on the integration line. Dev has Discord login and a shared icon, but no Discord channel settings or gateway implementation. Preserve login as a separate feature.
+35 dependent PRs. Build from origin/dev (d85f14f9f at revision time), using integration tip 828880b09 for behavior. Discord installations and config from that experimental branch get a clean break. Preserve existing dev Slack installations and Discord social login.
 
-## Stack and verification
+Each link builds on its predecessor and ships its contract with focused tests. Unmounted adapters and storage methods are safe to land before their callers. Sizes estimate changed lines/files, including tests. Combine adjacent work only when it proves one outcome within 1,500 lines/40 files. Signed ingress and startup share a signed-ping test, socket and pool share takeover tests, and DM admission and delivery share revocation tests. Split a combined link at its storage or adapter boundary if its measured diff exceeds budget.
 
-Read down the table for build order. **Each numbered item is a separate PR**, including items sharing a row. Each depends on the preceding stack tip. The groups below identify why an intermediate tip is safe and the acceptance check for each item in order. Estimates count implementation, additions and deletions, English strings and focused tests together. They are rebuild budgets, not historical diff sizes. In the table, A = packages/api/src/channels, S = packages/data-schemas/src, P = packages/data-provider/src, G = packages/channel-gateway/src, U = client/src/components.
+P = packages/data-provider/src, A = packages/api/src/channels, S = packages/data-schemas/src, G = packages/channel-gateway/src, U = client/src/components.
 
-| Links in order | Directories and independent merge condition | Estimated lines/files per numbered link, in order | Verification per link, in order |
+## Phase 1. Signed interactions and management
+
+| Link | Paths | Lines/files | Merge condition and verification |
 |---|---|---|---|
-| 1 Provider contracts; 2 Actor identity; 3 Discord policy | P/types and S/methods generalize existing bindings then scope consent by provider with legacy Slack defaults. P/config.ts adds optional operator policy, off by default. | 950/13, 1100/12, 550/5 | Slack wire round trip; legacy identity isolation; absent/invalid/explicit settings |
-| 4 Application registry; 5 Install grants; 6 Binding authority | S/models and methods plus P/types. Add encrypted, reserved applications, revision-fenced guild installations, then transactional destinations. Each is a callable storage contract. Include removal/erasure as each collection lands. | 1350/12, 1150/9, 1400/14 | Replica-set tests for competing owners; reinstall races; revoked and cross-tenant destinations |
-| 7 REST client; 8 OAuth installation; 9 Management and discovery; 10 Agent bindings | A/discord, P endpoints/services, api/server/routes. First inject verified app/guild REST access. Then expose single-use state, authorized management and finally validated bindings. Add credential-route RUM masking with the first sensitive endpoint. | 1150/7, 1250/12, 1400/17, 1250/12 | Mock Discord REST; replay and redirect; capability denial and RUM export; bind/unbind and disabled cleanup on plain HTTP |
-| 11 Worker provider extraction; 12 REST transport; 13 Rate coordination; 14 Outbound delivery | G/worker, shared, slack and discord. Preserve the running Slack worker first. Add injectable transport, budgets, then provider rendering and delivery behind selection. | 1350/12, 1100/8, 1050/8, 1350/12 | Existing Slack retry suite; REST error mapping; rate-limit concurrency; duplicate delivery and attachment limits |
-| 15 Gateway leases; 16 Gateway socket; 17 Runtime pool; 18 Health and observations | S/models, S/methods, A/discord and G/discord. Fence checkpoints before adding an unmounted socket adapter, then compose owned sessions and record redacted health. Native ingestion stays off. | 1350/12, 1400/10, 1350/12, 1250/10 | Takeover fences; heartbeat/resume/invalid session; two-worker failover; stale discovery and safe metrics |
-| 19 Durable inbox; 20 Ordered resolution; 21 Signed interactions; 22 Process entry | S/models and methods, A/discord, G/discord and G/main. Persist deduplicated occurrences, add lease-bound admission, then signature/ack handling. Wire the optional process only after authenticated internal APIs exist. | 1400/11, 1400/10, 1400/13, 1000/10 | Duplicate and erase; expiry and deferred effects; signed ping/bad signature/replay; disabled startup and isolated signed smoke |
-| 23 Guild mentions and cancel; 24 Thread mapping; 25 Thread routing | A/discord, S/methods and G/discord. Admit mentions with current actor permission, build canonical thread storage, then enable thread dispatch after parent visibility checks. | 1350/13, 1300/10, 1350/12 | Mention/revoke/cancel; archive/delete races; private thread access, restart and guild removal |
-| 26 DM consent and selection; 27 DM admission; 28 DM delivery | S/models and methods, P/types, A/discord, G/discord. Persist explicit revocable choices, expose authorized selection and admission, then dispatch privately with destination revalidation. | 1400/12, 1400/13, 1300/11 | Cross-user selection and erasure; consent-time boundary and expiry; revoke between enqueue and send |
-| 29 Command registration; 30 Slash execution | S/methods/discordCommand*, A/discord and G/discord. Store versioned command registration as an explicit operator action, then serve interactive commands through the owned inbox. | 1300/12, 1350/12 | Idempotent registration and partial failure; private consent, channel selection, duplicate invocation |
-| 31 Feedback ledger; 32 Feedback controls; 33 Private native review; 34 Bounded previews | S/methods/channelFeedback*, A/discord, G/discord, packages/api/src/agents/responses. Persist eligible feedback before rendering buttons. Add opt-in private approvals against current pending review, then bounded edits/full reply attachment. Browser review remains available. | 1400/15, 1200/12, 1400/15, 1250/11 | Ledger scope; replay/eligibility; wrong actor, approve/deny, stale receipt; edit budget, cancellation and overflow |
-| 35 Settings and credentials; 36 First-run setup; 37 Agent binding recovery; 38 Account and DM settings | U/Channels, U/Nav/Settings, U/SidePanel/Agents, client/src/routes and e2e/specs/mock/scenarios. Expose existing APIs incrementally. Settings first supports manual management. Wizard adds install/callback/server discovery. Builder adds binding and recovery. Account UI adds private handoff and DM choice. Gate entry points on policy/capability. | 1350/16, 1400/16, 1300/14, 1350/15 | Credential rotation, cleanup and disabled views; fresh user through wizard, callback cancellation/retry and persisted completion after reload; missing binding, keyboard activate “Take me there”, verify destination/focus and return; link/revoke/select on desktop and phone |
-| 39 Compose; 40 Helm and operator guide; 41 Signed acceptance; 42 Native acceptance | Root docker-compose.discord*, helm/librechat, gateway docs, e2e/discord and e2e/specs/mock. Optional deployment profiles follow a working executable. Add separate isolated signed and native test passes against the complete stack. | 400/6, 850/12, 1400/12, 1400/12 | Compose render/start; Helm template Slack-only, Discord-only and both; signed interactions on disposable replica set; native socket events with separate backend policy |
- 
-**Splitting rule.** Schema, gateway, DM, reviews, UI and acceptance each require multiple links as shown. Historical Discord settings tests alone add 2,320 lines and gateway worker tests add 1,741. Divide their assertions by behavior with the implementing links. If a rebuilt link exceeds 1,500 changed lines or 40 files, split again before publication, e.g. gateway identify vs resume or wizard installation vs recovery. Keep tests and authorization with each newly exposed operation. Do not copy fixture inventories just to reproduce historical line counts.
+| 1. Provider contracts and Slack isolation | P/types, A, S/methods | 1,410/22 | Existing Slack routes accept Slack records and skip other providers. |
+| 2. Provider-scoped identity and consent | P/types, S/methods, A | 1,250/15 | Existing Slack identity remains usable. Equal external IDs in different providers remain independent. |
+| 3. Operator policy | P/config.ts | 550/5 | Absent config disables Discord. Native ingestion and private approvals each require a separate explicit opt-in. |
+| 4. Application registry and reservation | S/models, S/methods | 1,400/13 | Concurrent claims elect one owner. Retry with the same token resumes publication. |
+| 5. Guild installation and revocation | S/models, S/methods | 1,250/10 | A stale callback or cleanup cannot change a newer installation revision. |
+| 6. Binding authority and destination | P/types, S/models, S/methods | 1,400/15 | Readers ignore unpublished records and reject stale grants after concurrent unbind. |
+| 7. REST application verification | A/discord | 1,150/7 | Mock REST proves application identity and guild scope before any grant. |
+| 8. OAuth, credential routes and telemetry | A/discord, api/server/routes, client/src/lib/rum | 1,350/14 | State is single use. RUM browser tests cover callback aliases and credential rotation. |
+| 9. Management and discovery | A/discord, P endpoints/services | 1,400/17 | Authorized operators list and revoke grants, including disabled cleanup. |
+| 10. Binding management | A/discord, P endpoints/services | 1,250/12 | Agent binding changes require live application and installation revisions. |
+| 11. Durable interaction inbox | S/models, S/methods | 1,400/12 | Duplicate delivery and interrupted enqueue converge on one occurrence. |
+| 12. Ordered effects and admission | S/methods, A/discord | 1,400/12 | Expired workers cannot publish or reorder an effect. |
+| 13. Signed ingress and process entry | G/discord, G/main, A/discord | 1,450/16 | Signed ping and deferred acknowledgement work with native sockets disabled. |
+| 14. Command registration | S/methods, A/discord | 1,300/12 | Retry after partial registration converges on one command version. |
+| 15. Signed command execution and private replies | A/discord, G/discord | 1,400/14 | A signed consent or selection command executes once and replies privately via REST. |
+| 16. Application settings | U/Channels, U/Nav/Settings | 1,350/16 | Rotate credentials and remove an install through Settings. |
+| 17. First-run wizard | U/Channels/discord, e2e/specs/mock | 1,400/16 | Start empty, cancel, retry OAuth, discover server, reload and verify persisted completion. |
+| 18. Builder binding and recovery | U/SidePanel/Agents, e2e/specs/mock | 1,300/14 | Keyboard activation of the #19204 recovery action opens the right settings and restores focus. |
+| 19. Signed deployment and acceptance | docker-compose.discord*, e2e/discord, e2e/specs/mock | 1,450/15 | Compose renders and starts a signed-only process. Live install, OAuth, binding, slash command and private reply complete with sockets off. |
+
+**Phase boundary.** Record live signed-only acceptance at link 19. Phase 1 requires neither a native socket nor native reviews. Phase 2 capabilities stay gated pending live acceptance at link 35.
+
+## Phase 2. Native ingestion and private reviews
+
+| Link | Paths | Lines/files | Merge condition and verification |
+|---|---|---|---|
+| 20. Shared worker and Slack adapter | G/shared, G/slack, G/worker | 1,350/12 | Existing Slack retries and cancels still work. |
+| 21. Native REST delivery and rates | G/discord | 1,450/13 | Rate-limit retries respect budgets and suppress duplicate replies. |
+| 22. Ownership and checkpoints | S/models, S/methods, A/discord | 1,350/12 | A stale session cannot overwrite a takeover checkpoint. |
+| 23. Socket and pool | G/discord | 1,450/13 | Identify, resume and invalid sessions recover with only one active owner. |
+| 24. Health and redacted metrics | G/discord, A/discord | 1,250/10 | Stale heartbeats expire and errors omit credentials. |
+| 25. Mentions and cancellation | A/discord, G/discord | 1,350/13 | Live permission checks precede mention admission and cancel. |
+| 26. Thread storage and routing | S/methods, A/discord, G/discord | 1,450/15 | Restart resolves the same thread and rechecks parent visibility. |
+| 27. Explicit DM selection | S/models, S/methods, P/types | 1,400/12 | A user can revoke their own selection and erase its private state. |
+| 28. DM admission and private delivery | A/discord, G/discord | 1,450/14 | Revocation between admission and delivery suppresses the private reply. |
+| 29. Feedback ledger | S/methods, A | 1,400/15 | One eligible actor records one decision for the run. |
+| 30. Feedback controls and receipts | A/discord, G/discord | 1,200/12 | Replay returns the existing result without duplicate feedback. |
+| 31. Private native reviews | A/discord, G/discord, packages/api/src/agents/responses | 1,400/15 | Opted-in private decisions reject stale receipts and the wrong actor. Browser review still works. |
+| 32. Bounded previews and full replies | A/discord, G/discord | 1,250/11 | Cancel and overflow preserve edit budgets and complete attachments. |
+| 33. DM settings and private handoff | U/Channels, client/src/routes, e2e/specs/mock | 1,350/15 | Select, link and revoke on desktop and phone. |
+| 34. Helm and operator guidance | helm/librechat, gateway docs | 850/12 | Render Slack-only, signed Discord and dual deployment. Compare config examples to shipped defaults. |
+| 35. Native acceptance | e2e/discord, e2e/specs/mock | 1,400/12 | Live reconnect, mention, private DM and private approval pass with two differently privileged users. |
+
+## Storage and release gates
+
+CI runs the same Discord storage contract suite twice, once against MongoMemoryServer standalone and once against MongoMemoryReplSet. Use unique keys, conditional single-document writes and per-record publication tokens. Across records, publish only after prerequisites exist, match revisions on reads, and scope retries and cleanup to the initiating token. Exercise interrupted publication, replay, takeover, revocation and erasure on both topologies. Required multi-document transactions would break standalone deployments. Start the topology matrix with the first Discord storage change.
+
+For each link run scoped ESLint, incremental workspace tsc and focused unit tests. Include browser tests for user-facing flows and RUM, attach screenshots under Screenshots / recordings, and run Lighthouse for applicable config, startup, auth or message-loading changes. Run real Discord checks in the dedicated test guild and record redacted evidence at the tested SHA.
 
 ## Porting decisions
+
 
 * Current dev moved ToolApproval.tsx from client/src/components/Chat/Messages/Content to packages/chat/src/components/approval. Keep review presentation in the current shared package if a browser change is needed. Dev's response controller replaced formatAgentMessages with formatResponseMessages and now binds stored client results and remote execution context. Adapt the preview callback at the TS runtime boundary without replacing the controller.
 * Dev's config.ts has new operator policy for endpoints.agents.events, remote integrations and model schema changes. Extend its existing agents.channels object with the optional Discord schema. Preserve current policy keys, defaults and Slack parsing. Reconcile resource locks, user erasure, package indexes, route keys and lockfile against dev. Port worker.ts changes onto dev's worker and run the existing Slack suite before introducing Discord effects.
 * The historical api/server/routes/discord.js and services/{DiscordChannels,DiscordManagement,Channels}.js compose policy, dependencies and handlers. Keep registration and dependency injection in Express, move conditional behavior into A/discord, and keep Mongo operations in S/methods. Use current Settings registry, AgentPanel and RUM rules. Do not transplant global Button, Vite, AutoHeight or CI changes without a reproducing Discord requirement.
 * Agents only. No added Assistants references appeared in the source diff search. Exclude legacy Assistants controllers, transports, endpoint choices and compatibility adapters from reconstruction. Preserve unrelated existing dev behavior.
-* [#19204](https://github.com/LibreChat-AI/LibreChat/pull/19204) is the source tip. Link 37 carries its DiscordBinding action and agent-channels-ui browser assertion together. Link 36 owns first-run wizard browser coverage, starting with no application, guild installation or binding. Capture both successful onboarding and recovery.
-* [LibreChat-AI/docs#978](https://github.com/LibreChat-AI/docs/pull/978) pairs with link 40. Reconcile its agents.mdx examples against shipped config and deployment names. Merge the external docs only after the code lands.
-
-## Release checks and owner questions
-
-For each link run scoped ESLint, incremental workspace tsc and related Jest tests with two workers. Use real Mongo replica-set transactions for storage and controlled Discord REST/socket fixtures for repeatable failure paths. Run targeted Playwright for UI, RUM and ingress changes, plus Lighthouse when the link changes config/startup/auth/message loading. Require default-off and Slack regression checks before enabling either Discord ingress mode.
-
-Use the other worker's Discord environment at links 8-10 for install/callback/bind, 16-23 for reconnect, signed acknowledgement, mention and cancellation, 26-34 for consent, DM, commands and private decisions, and 36-42 for clean-account onboarding and deployment acceptance. Use two guild members with different permissions, verify missing privileges and private response visibility, and record redacted evidence at the tested commit. Real credentials and production guilds are unnecessary for PR CI.
-
-1. Must installations created by the integration branch survive upgrade to dev? Recommend preserving persisted collection/index names and testing a redacted legacy fixture. Confirm whether any deployments require migration before link 4.
-2. Which Discord capabilities should operators enable on first rollout? Recommend separate opt-ins for native gateway ingestion and private tool approvals, with the branch's conservative defaults and explicit Discord intent documentation.
-3. Is the full 42-link sequence one release requirement? Recommend allowing signed ingress and management to ship before native acceptance, with capability exposure tied to its passing tests. Confirm the production rollout sequence before publishing deployment instructions.
+* #19204 lands with link 18 and first-run wizard browser coverage with link 17. LibreChat-AI/docs#978 pairs with link 34 and merges after code lands.
