@@ -27,7 +27,14 @@ export function createDiscordAdmissionLookup(db: typeof import('mongoose')) {
     if (tenantId !== app.tenantId) return null;
     const scope = { tenantId: tenantId ?? null, generation: app.generation };
     if (command && !command.id) return null;
-    const manifest = command ? { 'registration.revision': app.revision, 'registration.version': command.version, 'registration.status.state': 'registered', ['registration.owned.' + command.name + '.id']: command.id } : {};
+    const manifest = command
+      ? {
+          'registration.revision': app.revision,
+          'registration.version': command.version,
+          'registration.status.state': 'registered',
+          ['registration.owned.' + command.name + '.id']: command.id,
+        }
+      : {};
     const [current, guild] = await Promise.all([
       applications
         .exists({
