@@ -13,6 +13,7 @@ export * from './utils';
 export * from './roles/changes';
 export { createModels } from './models';
 export * from './methods/discord/flow';
+export * from './methods/discord/inbox';
 export * from './methods/discord/session';
 export type { DiscordInstallView } from './models/discord/flow';
 export { createDiscordDirectoryStorage } from './methods/discord/directory';
