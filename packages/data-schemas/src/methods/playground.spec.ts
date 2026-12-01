@@ -89,7 +89,10 @@ it('prevents ordinary text edits to a manually added turn while retaining feedba
   await expect(
     writes.updateMessage(scope.user, { messageId: 'manual', text: 'Changed' }),
   ).rejects.toThrow();
-  await writes.updateMessage(scope.user, { messageId: 'manual', feedback: { rating: 'thumbsUp' } });
+  await writes.updateMessage(scope.user, {
+    messageId: 'manual',
+    feedback: { rating: 'thumbsUp', tag: undefined },
+  });
   expect(await mongoose.models.Message.findOne({ ...scope, messageId: 'manual' })).toMatchObject({
     text: 'Original',
     playgroundOrigin: true,

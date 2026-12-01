@@ -3,13 +3,19 @@ import type { PlaygroundChange, PlaygroundResult, PlaygroundState } from 'librec
 import type { Model } from 'mongoose';
 import type { IConversation, IMessage, ISharedLink } from '~/types';
 import { activeExpirationFilter } from '~/utils/retention';
-import { applySharedParents } from './shareParents';
+import { startPlaygroundRepair } from './playgroundRepair';
+import { playgroundHistory } from './playgroundHistory';
 import { writePlayground } from './playgroundChange';
+import { applySharedParents } from './shareParents';
 import { getMessagesUpToTarget } from './share';
+import logger from '~/config/winston';
 
 export type PlaygroundScope = { user: string; conversationId: string };
 
 export interface PlaygroundMethods {
+  startPlaygroundRecovery(): () => Promise<void>;
+  readPlaygroundHistory: ReturnType<typeof playgroundHistory>['read'];
+  readPlaygroundMessage: ReturnType<typeof playgroundHistory>['readMessage'];
   changePlayground(
     scope: PlaygroundScope,
     change: PlaygroundChange,
@@ -20,6 +26,9 @@ export interface PlaygroundMethods {
 }
 
 export function createPlaygroundMethods(mongoose: typeof import('mongoose')): PlaygroundMethods {
+  function storage() {
+    return playgroundHistory(mongoose.models.Conversation, mongoose.models.Message);
+  }
   async function getPlayground(scope: PlaygroundScope): Promise<PlaygroundState | null> {
     const Conversation = mongoose.models.Conversation as Model<IConversation>;
     const Message = mongoose.models.Message as Model<IMessage>;
@@ -95,6 +104,12 @@ export function createPlaygroundMethods(mongoose: typeof import('mongoose')): Pl
   }
   return {
     getPlayground,
+    readPlaygroundHistory: (scope, load) => storage().read(scope, load),
+    readPlaygroundMessage: (identity, load) => storage().readMessage(identity, load),
+    startPlaygroundRecovery: () =>
+      startPlaygroundRepair(storage(), () => {
+        logger.error('[playground] Could not repair pending conversation history');
+      }),
     changePlayground: (scope, change, tokenCount, fence) =>
       writePlayground(mongoose, scope, change, tokenCount, () => getPlayground(scope), fence),
   };
