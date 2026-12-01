@@ -5,6 +5,7 @@ import type { DiscordChannelConfig } from 'librechat-data-provider';
 import { discordInboxCiphertext, discordInboxRelease } from './inbox';
 import { createDiscordInboxModel } from '~/models/discord/inbox';
 import { createChannelIndexGate } from '../channelIndexes';
+import { runAsSystem } from '~/config/tenantContext';
 import { tenant } from './authority';
 
 interface Candidate {
@@ -22,6 +23,8 @@ export interface DiscordEffectClaim extends DiscordEffectLease {
   stage: 'processing' | 'reply';
   leaseUntil: Date;
   encryptedPayload: string;
+  expiresAt: Date;
+  attempts: number;
   encryptedReply?: string;
 }
 
@@ -42,6 +45,36 @@ export function createDiscordEffectStorage(
     };
   }
   return {
+    async discover(after?: string): Promise<{ applicationId: string; tenantId?: string } | null> {
+      const row = await runAsSystem(() =>
+        model
+          .findOne({
+            state: { $in: ['queued', 'processing', 'reply'] },
+            expiresAt: { $gt: new Date() },
+            ...(after ? { applicationId: { $gt: channelSnowflakeSchema.parse(after) } } : {}),
+            $expr: {
+              $and: [
+                { $lte: [{ $ifNull: ['$availableAt', new Date(0)] }, '$$NOW'] },
+                { $lte: [{ $ifNull: ['$leaseUntil', new Date(0)] }, '$$NOW'] },
+                { $lte: [{ $ifNull: ['$ackReadyAt', new Date(0)] }, '$$NOW'] },
+              ],
+            },
+          })
+          .select('applicationId tenantId')
+          .sort({ applicationId: 1 })
+          .read('primary')
+          .lean()
+          .exec(),
+      );
+      return row ? { applicationId: row.applicationId, tenantId: row.tenantId ?? undefined } : null;
+    },
+    async discard(fence: DiscordEffectLease): Promise<boolean> {
+      const result = await model.updateOne(
+        { ...owned(fence), state: { $in: ['processing', 'reply'] } },
+        { $set: { state: 'expired' }, $unset: discordInboxRelease },
+      );
+      return result.modifiedCount === 1;
+    },
     async claim(applicationId: string): Promise<DiscordEffectClaim | null> {
       const partition = {
         tenantId: tenant() ?? null,
@@ -65,6 +98,7 @@ export function createDiscordEffectStorage(
           $and: [
             { $gt: ['$expiresAt', '$$NOW'] },
             { $lte: [{ $ifNull: ['$availableAt', new Date(0)] }, '$$NOW'] },
+            { $lte: [{ $ifNull: ['$ackReadyAt', new Date(0)] }, '$$NOW'] },
             { $lte: [{ $ifNull: ['$leaseUntil', new Date(0)] }, '$$NOW'] },
           ],
         },
@@ -89,6 +123,7 @@ export function createDiscordEffectStorage(
               createdAt: 1,
               leaseUntil: 1,
               availableAt: 1,
+              ackReadyAt: 1,
               expiresAt: 1,
               processing: { $eq: ['$state', 'processing'] },
             },
@@ -152,6 +187,8 @@ export function createDiscordEffectStorage(
             stage,
             leaseUntil: candidate.leaseUntil,
             encryptedPayload: row.encryptedPayload,
+            expiresAt: row.expiresAt,
+            attempts: row.attempts ?? 0,
             encryptedReply: row.encryptedReply,
           };
         } catch (error) {
@@ -175,6 +212,7 @@ export function createDiscordEffectStorage(
         { ...owned(fence), state: { $in: ['processing', 'reply'] } },
         {
           $set: { availableAt: z.date().parse(availableAt) },
+          $inc: { attempts: 1 },
           $unset: { leaseId: '', leaseUntil: '' },
         },
       );
