@@ -7,7 +7,6 @@ import type {
 } from 'librechat-data-provider';
 import type { Model } from 'mongoose';
 import type { IConversation, IMessage } from '~/types';
-import type { PlaygroundScope } from './playground';
 import { playgroundHistory, PlaygroundHistoryBusy } from './playgroundHistory';
 import { activeExpirationFilter } from '~/utils/retention';
 
@@ -19,7 +18,7 @@ class Refusal extends Error {
 
 export async function writePlayground(
   mongoose: typeof import('mongoose'),
-  scope: PlaygroundScope,
+  scope: { user: string; conversationId: string },
   change: PlaygroundChange,
   tokenCount: number,
   state: () => Promise<PlaygroundState | null>,

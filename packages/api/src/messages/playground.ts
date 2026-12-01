@@ -1,7 +1,7 @@
 import { playgroundChange } from 'librechat-data-provider';
 import type { PlaygroundChange, PlaygroundResult, PlaygroundState } from 'librechat-data-provider';
 import type { AppConfig } from '@librechat/data-schemas';
-import type { Response } from 'express';
+import type { NextFunction, Response } from 'express';
 import type { LeaseDeps } from '../admin/lease';
 import {
   ResourcePermissionsBusyError,
@@ -43,6 +43,11 @@ type Dependencies = {
   logger: { error: (message: string, metadata: ReturnType<typeof getSafeErrorMetadata>) => void };
 };
 
+export function requirePlayground(req: Request, res: Response, next: NextFunction): void {
+  if (req.config?.interfaceConfig?.playground === true) next();
+  else res.sendStatus(404);
+}
+
 export function playgroundHandler(
   write: boolean,
   deps: Dependencies,
@@ -72,13 +77,14 @@ export function playgroundHandler(
         role: change.role,
       });
       assertChatMutationAllowed(req.config.filters, { text: change.text });
+      const tokenCount = await countTokens(change.text);
       const result = await withConversationHistory(
         deps.lease,
         req.user,
         scope.conversationId,
         async (fence) => {
           if ((await active()).length) return { code: 'conversation_busy' };
-          return deps.changePlayground(scope, change, await countTokens(change.text), fence);
+          return deps.changePlayground(scope, change, tokenCount, fence);
         },
       );
       if (!result) return res.sendStatus(404);

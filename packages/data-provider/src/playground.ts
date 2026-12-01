@@ -1,15 +1,17 @@
 import { z } from 'zod';
+import { MAX_AGENT_QUEUED_TURN_TEXT_LENGTH } from './types/queuedTurns';
+import { Constants } from './config';
 
 const turn = z.object({
   requestId: z.string().uuid(),
   revision: z.string().nullable(),
   role: z.enum(['user', 'assistant']),
-  text: z.string().trim().min(1),
+  text: z.string().trim().min(1).max(MAX_AGENT_QUEUED_TURN_TEXT_LENGTH),
 });
 
 export const playgroundChange = z.discriminatedUnion('action', [
-  turn.extend({ action: z.literal('insert'), parentMessageId: z.string().min(1) }).strict(),
-  turn.extend({ action: z.literal('correct'), messageId: z.string().min(1) }).strict(),
+  turn.extend({ action: z.literal('insert'), parentMessageId: z.string().min(1).max(Constants.MAX_RESPONSE_MESSAGE_ID_LENGTH) }).strict(),
+  turn.extend({ action: z.literal('correct'), messageId: z.string().min(1).max(Constants.MAX_RESPONSE_MESSAGE_ID_LENGTH) }).strict(),
 ]);
 
 export type PlaygroundChange = z.infer<typeof playgroundChange>;

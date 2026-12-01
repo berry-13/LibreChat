@@ -11,6 +11,7 @@ const {
   handleArtifactEdit,
   handleDeleteMessage,
   playgroundHandler,
+  requirePlayground,
   GenerationJobManager,
   countTokens,
   sendFeedbackScore,
@@ -101,12 +102,18 @@ const playground = {
 };
 router.get(
   '/playground/:conversationId',
-  messageMutationMiddleware,
+  configMiddleware,
+  requirePlayground,
+  validateMessageReq,
   playgroundHandler(false, playground),
 );
 router.post(
   '/playground/:conversationId',
-  storedMessageMutationMiddleware,
+  configMiddleware,
+  requirePlayground,
+  validateMessageReq,
+  rejectToolCallPreviewWrites,
+  filterStoredMessageContent,
   playgroundHandler(true, playground),
 );
 router.post(
