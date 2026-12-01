@@ -20,6 +20,7 @@ import { hideTrashedMessageFiles } from './messageFiles';
 import { isValidObjectIdString } from '~/utils/objectId';
 import { CLIENT_MESSAGE_SELECT } from './messageSelect';
 import { MEILI_SEARCH_LIMIT } from '~/common/search';
+import { applySharedParents } from './shareParents';
 import { buildIndexWithRetry } from '~/utils/retry';
 import logger from '~/config/winston';
 
@@ -793,6 +794,7 @@ function anonymizeMessages(
         anonymizeMessageId(message.parentMessageId || ''),
       conversationId: newConvoId,
       sender: message.sender,
+      ...(message.playgroundOrigin === true && { playgroundOrigin: true }),
       text:
         message.isCreatedByUser === false
           ? stripMessageUIResourceMarkers(message.text, message.error)
@@ -1290,9 +1292,9 @@ export function createShareMethods(mongoose: typeof import('mongoose')): {
       }
 
       /** Filtered messages based on targetMessageId if present (branch-specific sharing) */
-      let messagesToShare: t.IMessage[] = share.messages;
+      let messagesToShare: t.IMessage[] = applySharedParents(share.messages, share.publicParents);
       if (share.targetMessageId && !share.fixedMessageSet) {
-        messagesToShare = getMessagesUpToTarget(share.messages, share.targetMessageId);
+        messagesToShare = getMessagesUpToTarget(messagesToShare, share.targetMessageId);
       }
 
       // Keep anonymous ids consistent within a response without retaining a
@@ -1857,6 +1859,7 @@ export function createShareMethods(mongoose: typeof import('mongoose')): {
       // update can't keep serving stale file ids that the update dropped.
       const unset = {
         fixedMessageSet: 1,
+        publicParents: 1,
         ...(expiredAt === null ? { expiredAt: 1 } : {}),
         ...(snapshotFiles ? {} : { fileSnapshots: 1 }),
         ...(spec ? {} : { spec: 1 }),
@@ -2025,7 +2028,7 @@ export function createShareMethods(mongoose: typeof import('mongoose')): {
         return null;
       }
 
-      let messages: t.IMessage[] = share.messages ?? [];
+      let messages: t.IMessage[] = applySharedParents(share.messages ?? [], share.publicParents);
       if (share.targetMessageId && !share.fixedMessageSet) {
         messages = getMessagesUpToTarget(messages, share.targetMessageId);
       }

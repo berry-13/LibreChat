@@ -1127,6 +1127,7 @@ type SteplessToolCallFallback = {
 
 export interface MessageDependencies {
   readPlaygroundHistory?: PlaygroundHistory['read'];
+  readPlaygroundMessage?: PlaygroundHistory['readMessage'];
   /** Private data-schemas port: only canonical turn saves participate in this transaction. */
   saveSession?: ClientSession;
   /** Read from deployment config, never from a message/request or a principal override. */
@@ -5010,8 +5011,11 @@ export function createMessageMethods(
     hasSampledTraceMessage,
     getMessagesForSubagentThreadView,
     listSubagentTasksForThreads,
-    getMessage,
-    getBranchLinks,
+    getMessage: (identity) =>
+      deps.readPlaygroundMessage
+        ? deps.readPlaygroundMessage(identity, () => getMessage(identity))
+        : getMessage(identity),
+    getBranchLinks: (scope) => readHistory(scope, () => getBranchLinks(scope)),
     getMessagesByCursor: (filter, options) =>
       readHistory(filter, () => getMessagesByCursor(filter, options)),
     searchMessages,
