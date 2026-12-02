@@ -1,7 +1,9 @@
 import type { ConversationMethods } from '@librechat/data-schemas';
 import type { FiltersConfig } from 'librechat-data-provider';
+import type { DiscordTriggerRequest } from '~/channels/discord/ask';
 import type { TurnConversationRequest } from '~/conversations/save';
 import type { AssistantConfig } from '~/protection/assistant';
+import { isDiscordAsk, discordAskTitle } from '~/channels/discord/ask';
 import { allowsAssistantSideEffects } from '~/protection/assistant';
 import { getConversationWriteContext } from '~/conversations/save';
 import { publishConversationTitle } from '~/conversations/title';
@@ -21,10 +23,11 @@ export type TitleClient = {
 };
 
 /** The request fields title generation reads: its config, retention and owner. */
-export type TitleRequest = TurnConversationRequest & {
-  config?: TurnConversationRequest['config'] &
-    AssistantConfig & { filters?: FiltersConfig; timeouts?: { titleMs?: number } };
-};
+export type TitleRequest = TurnConversationRequest &
+  DiscordTriggerRequest & {
+    config?: TurnConversationRequest['config'] &
+      AssistantConfig & { filters?: FiltersConfig; timeouts?: { titleMs?: number } };
+  };
 
 export type TitleGeneration = {
   text: string;
@@ -50,6 +53,15 @@ export async function generateAgentTitle(
   req: TitleRequest,
   { text, client, immediate = false, signal }: TitleGeneration,
 ): Promise<string | undefined> {
+  if (isDiscordAsk(req) && !req.body?.isTemporary) {
+    return (
+      resolveConversationTitle({
+        filters: req.config?.filters,
+        candidate: discordAskTitle(text),
+        fallback: 'Discord question',
+      }) ?? undefined
+    );
+  }
   if (!isEnabled(deps.env?.TITLE_CONVO ?? true) || typeof client?.titleConvo !== 'function') {
     return undefined;
   }

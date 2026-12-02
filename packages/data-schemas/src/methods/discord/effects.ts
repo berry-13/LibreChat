@@ -226,12 +226,13 @@ export function createDiscordEffectStorage(
       fence: DiscordEffectLease,
       availableAt: Date,
       consumedAckRetry = false,
+      countFailure = true,
     ): Promise<boolean> {
       const result = await model.updateOne(
         { ...owned(fence), state: { $in: ['processing', 'reply'] } },
         {
           $set: { availableAt: z.date().parse(availableAt) },
-          $inc: { attempts: 1 },
+          ...(countFailure && { $inc: { attempts: 1 } }),
           $unset: { leaseId: '', leaseUntil: '', ...(consumedAckRetry ? { ackDeadline: '' } : {}) },
         },
       );
