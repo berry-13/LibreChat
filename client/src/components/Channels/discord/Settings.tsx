@@ -96,6 +96,12 @@ function Management({
       <h3 className="font-semibold">{localize('com_ui_discord_applications')}</h3>
       <p className="text-text-secondary text-sm">{localize('com_ui_discord_dedicated')}</p>
       {conflict && <Alert variant="error">{localize('com_ui_discord_review_current')}</Alert>}
+      {query.data?.pages[0]?.setup.oauthCallbackUrl && (
+        <p className="text-sm">
+          {localize('com_ui_discord_portal_redirect')}{' '}
+          <code className="break-all">{query.data.pages[0].setup.oauthCallbackUrl}</code>
+        </p>
+      )}
       {!form && (
         <Button
           id="discord-add-app"
