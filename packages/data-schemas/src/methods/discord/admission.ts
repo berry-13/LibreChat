@@ -43,6 +43,7 @@ export function createDiscordAdmissionLookup(db: typeof import('mongoose')) {
         .findOne({
           ...scope,
           ...manifest,
+          registrationChange: { $exists: false },
           _id: event.applicationId,
           revision: app.revision,
           pendingUntil: { $exists: false },
