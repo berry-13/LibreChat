@@ -25,6 +25,7 @@ export interface DiscordEffectClaim extends DiscordEffectLease {
   encryptedPayload: string;
   expiresAt: Date;
   attempts: number;
+  ackDeadline?: Date;
   encryptedReply?: string;
 }
 
@@ -57,6 +58,12 @@ export function createDiscordEffectStorage(
                 { $lte: [{ $ifNull: ['$availableAt', new Date(0)] }, '$$NOW'] },
                 { $lte: [{ $ifNull: ['$leaseUntil', new Date(0)] }, '$$NOW'] },
                 { $lte: [{ $ifNull: ['$ackReadyAt', new Date(0)] }, '$$NOW'] },
+                {
+                  $or: [
+                    { $ne: ['$state', 'reply'] },
+                    { $lte: [{ $ifNull: ['$replyReadyAt', new Date(0)] }, '$$NOW'] },
+                  ],
+                },
               ],
             },
           })
@@ -99,6 +106,12 @@ export function createDiscordEffectStorage(
             { $gt: ['$expiresAt', '$$NOW'] },
             { $lte: [{ $ifNull: ['$availableAt', new Date(0)] }, '$$NOW'] },
             { $lte: [{ $ifNull: ['$ackReadyAt', new Date(0)] }, '$$NOW'] },
+            {
+              $or: [
+                { $ne: ['$state', 'reply'] },
+                { $lte: [{ $ifNull: ['$replyReadyAt', new Date(0)] }, '$$NOW'] },
+              ],
+            },
             { $lte: [{ $ifNull: ['$leaseUntil', new Date(0)] }, '$$NOW'] },
           ],
         },
@@ -124,6 +137,7 @@ export function createDiscordEffectStorage(
               leaseUntil: 1,
               availableAt: 1,
               ackReadyAt: 1,
+              replyReadyAt: 1,
               expiresAt: 1,
               processing: { $eq: ['$state', 'processing'] },
             },
@@ -189,6 +203,7 @@ export function createDiscordEffectStorage(
             encryptedPayload: row.encryptedPayload,
             expiresAt: row.expiresAt,
             attempts: row.attempts ?? 0,
+            ackDeadline: row.ackDeadline,
             encryptedReply: row.encryptedReply,
           };
         } catch (error) {
@@ -207,13 +222,17 @@ export function createDiscordEffectStorage(
       );
       return result.modifiedCount === 1;
     },
-    async defer(fence: DiscordEffectLease, availableAt: Date): Promise<boolean> {
+    async defer(
+      fence: DiscordEffectLease,
+      availableAt: Date,
+      consumedAckRetry = false,
+    ): Promise<boolean> {
       const result = await model.updateOne(
         { ...owned(fence), state: { $in: ['processing', 'reply'] } },
         {
           $set: { availableAt: z.date().parse(availableAt) },
           $inc: { attempts: 1 },
-          $unset: { leaseId: '', leaseUntil: '' },
+          $unset: { leaseId: '', leaseUntil: '', ...(consumedAckRetry ? { ackDeadline: '' } : {}) },
         },
       );
       return result.modifiedCount === 1;
