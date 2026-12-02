@@ -94,6 +94,7 @@ export function createDiscordManagementRuntime(
           'disconnect',
           'applications',
           'guilds',
+          'agentBindings',
           'binding',
           'unbind',
         ].includes(method);
@@ -172,6 +173,7 @@ export function createDiscordManagementRuntime(
       }
     };
   return {
+    agentBindings: handle('agentBindings'),
     binding: handle('binding'),
     bind: handle('bind'),
     unbind: handle('unbind'),
