@@ -6,6 +6,7 @@ import { createApplicationModel } from '~/models/discord/application';
 import { runAsSystem, tenantStorage } from '~/config/tenantContext';
 import { createConsentModel } from '~/models/discord/consent';
 import { createChannelIndexGate } from '../channelIndexes';
+import { finishDiscordConfirmation } from './confirmation';
 import { createGuildModel } from '~/models/discord/guild';
 import { active, tenant } from './authority';
 
@@ -134,10 +135,18 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
             revision,
             pendingUntil: { $exists: false },
           })
-          .select('createdBy tenantId revision +registration +registrationChange')
+          .select('createdBy tenantId revision +registration +registrationChange +confirmation')
           .read('primary')
           .lean();
       let row = await load();
+      if (row?.confirmation) {
+        await finishDiscordConfirmation(
+          db,
+          { _id: applicationId, tenantId: tenant() ?? null },
+          row.confirmation,
+        );
+        row = await load();
+      }
       if (row?.registrationChange) {
         await finishRegistration(row);
         row = await load();
@@ -162,10 +171,18 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
       const load = () =>
         applications
           .findOne(partition)
-          .select('createdBy tenantId revision +registration +registrationChange')
+          .select('createdBy tenantId revision +registration +registrationChange +confirmation')
           .read('primary')
           .lean();
       let row = await load();
+      if (row?.confirmation) {
+        await finishDiscordConfirmation(
+          db,
+          { _id: applicationId, tenantId: tenant() ?? null },
+          row.confirmation,
+        );
+        row = await load();
+      }
       if (row?.registrationChange) {
         await finishRegistration(row);
         row = await load();
@@ -188,6 +205,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
           ...partition,
           createdBy: row.createdBy,
           registrationChange: { $exists: false },
+          confirmation: { $exists: false },
           'registration.token': expectedToken ?? { $exists: false },
           ...(field && intent
             ? {
@@ -246,7 +264,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
       if (expectedRevision !== undefined) {
         const current = await applications
           .findOne({ ...partition, revision: expectedRevision, pendingUntil: { $exists: false } })
-          .select('createdBy generation')
+          .select('createdBy generation +confirmation')
           .lean();
         if (!current) {
           const prior = await applications
@@ -258,6 +276,8 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
         }
         if (current.createdBy !== actorId && !(await active(db, current.createdBy, tenantId)))
           return { ok: false, code: 'owner_unavailable' };
+        if (current.confirmation)
+          await finishDiscordConfirmation(db, partition, current.confirmation);
         const updated = await applications
           .findOneAndUpdate(
             {
@@ -265,6 +285,7 @@ export function createDiscordApplicationStorage(db: typeof import('mongoose')) {
               revision: expectedRevision,
               createdBy: current.createdBy,
               botUserId: credentials.botUserId,
+              confirmation: { $exists: false },
               pendingUntil: { $exists: false },
             },
             {
