@@ -112,10 +112,12 @@ export interface DiscordProviderClient {
     application: VerifiedDiscordApplication;
     guildId: string;
     channelId: string;
+    memberId?: string;
     botToken: string;
   }): Promise<
     DiscordProviderResult<{
       channelId: string;
+      name?: string;
       missingNativePermissions: Array<'SEND_MESSAGES' | 'READ_MESSAGE_HISTORY'>;
     }>
   >;
@@ -323,10 +325,11 @@ export function createDiscordProviderClient(deps: {
         return resultError(error);
       }
     },
-    async inspectChannel({ application, guildId, channelId, botToken }) {
+    async inspectChannel({ application, guildId, channelId, memberId, botToken }) {
       try {
         snowflake(guildId);
         snowflake(channelId);
+        if (memberId !== undefined) snowflake(memberId);
         const bot = await verifiedApplication({
           applicationId: application.applicationId,
           botToken,
@@ -341,13 +344,14 @@ export function createDiscordProviderClient(deps: {
                 id: channelSnowflakeSchema,
                 guild_id: channelSnowflakeSchema,
                 type: z.number().int(),
+                name: z.string().min(1).max(100).optional(),
               }),
               data,
             ),
           ),
-          request(`/channels/${channelId}/permissions/member/${bot.botUserId}`, { headers }).then(
-            (data) => parse(z.object({ permissions }), data),
-          ),
+          request(`/channels/${channelId}/permissions/member/${memberId ?? bot.botUserId}`, {
+            headers,
+          }).then((data) => parse(z.object({ permissions }), data)),
         ]);
         if (channel.id !== channelId || channel.guild_id !== guildId) failure('guild_changed');
         if (channel.type !== 0) failure('unsupported_channel');
@@ -357,7 +361,14 @@ export function createDiscordProviderClient(deps: {
         const missingNativePermissions: Array<'SEND_MESSAGES' | 'READ_MESSAGE_HISTORY'> = [];
         if (!permitted(2048)) missingNativePermissions.push('SEND_MESSAGES');
         if (!permitted(65536)) missingNativePermissions.push('READ_MESSAGE_HISTORY');
-        return { ok: true, value: { channelId, missingNativePermissions } };
+        return {
+          ok: true,
+          value: {
+            channelId,
+            ...(memberId && channel.name ? { name: channel.name } : {}),
+            missingNativePermissions,
+          },
+        };
       } catch (error) {
         return resultError(error);
       }

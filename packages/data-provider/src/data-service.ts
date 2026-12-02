@@ -47,17 +47,18 @@ import type {
   Subscription,
 } from './types/subscriptions';
 import type {
+  ChannelIdentityClient,
+  ChannelIdentityResult,
+  PersonalChannelLink,
+  ChannelLinkRevocation,
+  ChannelConsentView,
+} from './types/channelIdentity';
+import type {
   ResponseReviewView,
   ResponseCancelReceipt,
   ResponseReviewDecision,
   ResponseReviewDecisionReceipt,
 } from './types/responseReview';
-import type {
-  ChannelIdentityClient,
-  ChannelIdentityResult,
-  ChannelLinkView,
-  ChannelConsentView,
-} from './types/channelIdentity';
 import type {
   TTracePage,
   TTracePageParams,
@@ -354,9 +355,9 @@ export const channelIdentityClient: ChannelIdentityClient = {
       ticket,
       revision: expectedRevision,
     }),
-  list: (): Promise<ChannelLinkView[]> =>
+  list: (): Promise<PersonalChannelLink[]> =>
     request.get(`${endpoints.apiBaseUrl()}/api/channels/links`),
-  revoke: (linkId, revision): Promise<ChannelIdentityResult<ChannelLinkView>> =>
+  revoke: (linkId, revision): Promise<ChannelIdentityResult<ChannelLinkRevocation>> =>
     request.deleteWithOptions(
       `${endpoints.apiBaseUrl()}/api/channels/links/${encodeURIComponent(linkId)}`,
       { data: { revision } },

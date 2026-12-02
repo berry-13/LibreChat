@@ -573,3 +573,26 @@ it.each([
     client.inspectChannel({ application: expected, guildId, channelId, botToken }),
   ).resolves.toEqual({ ok: false, error: { code } });
 });
+
+it('checks the linked member’s resolved channel permissions before returning a name', async () => {
+  const memberId = '104';
+  const channelId = '105';
+  const input = { application: expected, guildId, channelId, botToken, memberId };
+  payloads[`/channels/${channelId}`] = {
+    id: channelId,
+    guild_id: guildId,
+    type: 0,
+    name: 'private',
+  };
+  payloads[`/channels/${channelId}/permissions/member/${botUserId}`] = { permissions: '1024' };
+  payloads[`/channels/${channelId}/permissions/member/${memberId}`] = { permissions: '0' };
+  expect(await client.inspectChannel(input)).toMatchObject({
+    ok: false,
+    error: { code: 'missing_permissions' },
+  });
+  payloads[`/channels/${channelId}/permissions/member/${memberId}`] = { permissions: '1024' };
+  expect(await client.inspectChannel(input)).toMatchObject({
+    ok: true,
+    value: { name: 'private' },
+  });
+});
