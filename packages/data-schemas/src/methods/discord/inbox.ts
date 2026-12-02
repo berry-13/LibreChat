@@ -16,6 +16,7 @@ export interface DiscordInboxSubmission {
   bodyHash: string;
   confirmation?: boolean;
   awaitFlush?: boolean;
+  publicReply?: boolean;
   encryptedPayload: string;
   expiresAt: Date;
 }
@@ -33,13 +34,14 @@ const admission: z.ZodType<DiscordInboxSubmission> = z.strictObject({
   /** Digest of the authenticated Discord request body, independent of encryption randomness. */
   confirmation: z.boolean().optional(),
   awaitFlush: z.boolean().optional(),
+  publicReply: z.boolean().optional(),
   bodyHash: z.string().regex(/^[a-f0-9]{64}$/),
   encryptedPayload: discordInboxCiphertext,
   expiresAt: z.date(),
 });
 
 type Outcome =
-  | { ok: true; duplicate: boolean }
+  | { ok: true; duplicate: boolean; publicReply?: true }
   | {
       ok: false;
       code: 'capacity' | 'event_conflict' | 'expired' | 'busy';
@@ -108,14 +110,18 @@ export function createDiscordInboxStorage(
       const previous = async (): Promise<Outcome | null> => {
         const row = await model
           .findOne(key)
-          .select('+fingerprint expiresAt')
+          .select('+fingerprint expiresAt publicReply')
           .readConcern('majority')
           .read('primary')
           .lean();
         if (!row) return null;
         if (row.fingerprint !== fingerprint) return { ok: false, code: 'event_conflict' };
         if (row.expiresAt <= now) return { ok: false, code: 'expired' };
-        return { ok: true, duplicate: true };
+        return {
+          ok: true,
+          duplicate: true,
+          ...(row.publicReply ? { publicReply: true as const } : {}),
+        };
       };
       const [stored] = await Promise.all([
         previous(),
@@ -163,12 +169,17 @@ export function createDiscordInboxStorage(
             ...(parsed.awaitFlush
               ? { replyReadyAt: new Date(time + 3000), ackDeadline: new Date(time + 3000) }
               : {}),
+            ...(parsed.publicReply ? { publicReply: true } : {}),
             ...(parsed.confirmation ? { ackReadyAt: new Date(time + 3000) } : {}),
             expiresAt: parsed.expiresAt,
             purgeAt: new Date(time + limits.retentionMs),
             state: 'queued',
           });
-          return { ok: true, duplicate: false };
+          return {
+            ok: true,
+            duplicate: false,
+            ...(parsed.publicReply ? { publicReply: true as const } : {}),
+          };
         } catch (error) {
           if (!(error instanceof db.mongo.MongoServerError) || error.code !== 11000) throw error;
           const winner = await previous();
