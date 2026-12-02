@@ -33,6 +33,9 @@ import type {
 } from './types/connections';
 import type {
   DiscordApplicationsPage,
+  ConfigureDiscordApplication,
+  DiscordApplicationSummary,
+  DiscordRegistrationStatus,
   DiscordGuildsPage,
   DiscordBindingTarget,
   DiscordBindingChange,
@@ -289,6 +292,26 @@ export function getDiscordApplications(cursor?: string): Promise<DiscordApplicat
     endpoints.discordApplications() + (cursor ? '?' + new URLSearchParams({ cursor }) : ''),
   );
 }
+export function configureDiscordApplication(
+  input: ConfigureDiscordApplication,
+): Promise<DiscordApplicationSummary> {
+  return request.put(endpoints.discordApplications(), input);
+}
+export function getDiscordCommands(
+  applicationId: string,
+  revision: string,
+): Promise<DiscordRegistrationStatus> {
+  return request.get(
+    endpoints.discordCommands(applicationId) + '?' + new URLSearchParams({ revision }),
+  );
+}
+export function registerDiscordCommands(
+  applicationId: string,
+  revision: string,
+): Promise<DiscordRegistrationStatus> {
+  return request.post(endpoints.discordCommands(applicationId), { revision });
+}
+
 export function getDiscordBinding(
   agentId: string,
   target: DiscordBindingTarget,
