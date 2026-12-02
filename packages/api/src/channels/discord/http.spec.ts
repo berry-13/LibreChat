@@ -778,8 +778,18 @@ describe.each(['standalone', 'replica set'])('Discord install HTTP on %s', (topo
     payloads[`/channels/${channelId}`] = { id: channelId, guild_id: guildId, type: 0 };
     const permissions = `/channels/${channelId}/permissions/member/${applicationId}`;
     payloads[permissions] = { permissions: '0' };
+    const inspect = () =>
+      get(path)
+        .query({ ...target, inspect: 'true' })
+        .expect(200);
+    expect((await inspect()).body.inspection).toEqual({
+      applicationRevision: application.revision,
+      installationRevision: guild.revision,
+      canAssign: false,
+    });
     expect((await change(input).expect(409)).body.error.code).toBe('missing_permissions');
     payloads[permissions] = { permissions: '1024' };
+    expect((await inspect()).body.inspection.canAssign).toBe(true);
     const fallbackReads = jest.spyOn(models.User, 'findById');
     const bound = await change(input).expect(200);
     const fallbackCount = fallbackReads.mock.calls.length;

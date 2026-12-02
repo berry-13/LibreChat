@@ -1,7 +1,8 @@
 import { useId, useRef, useState, useEffect, useCallback } from 'react';
+import { useSetAtom } from 'jotai';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { dataService, MutationKeys, QueryKeys } from 'librechat-data-provider';
 import { X, Info, Plus, Power, User, Users, Pencil, Settings } from 'lucide-react';
+import { dataService, MutationKeys, QueryKeys, SettingsTabValues } from 'librechat-data-provider';
 import {
   Alert,
   Button,
@@ -21,6 +22,8 @@ import type { TranslationKeys } from '~/hooks';
 import { useSlackWorkspaces } from '~/components/Channels/useSlackWorkspaces';
 import ChannelSetup, { ManifestView, SetupActions } from './ChannelSetup';
 import ChannelStatus, { statusColors } from './ChannelStatus';
+import { openSettingsAtom } from '~/components/Nav/Settings';
+import Binding from '~/components/Channels/discord/Binding';
 import { channelErrorLabel } from '~/utils/channelErrors';
 import DeleteChannelDialog from './DeleteChannelDialog';
 import { ChannelHeaderIcon } from './ChannelDetails';
@@ -450,6 +453,7 @@ function Channel({
 
 /** The host controls feature availability and SHARE permission. */
 interface ChannelsProps {
+  discord?: boolean;
   agentId?: string;
   userId: string;
   tenantId?: string;
@@ -461,7 +465,13 @@ export default function Channels(props: ChannelsProps) {
     <OwnedChannels key={JSON.stringify([props.userId, props.tenantId, props.agentId])} {...props} />
   );
 }
-function OwnedChannels({ agentId, userId, tenantId, isAdmin = false }: ChannelsProps) {
+function OwnedChannels({
+  agentId,
+  userId,
+  tenantId,
+  isAdmin = false,
+  discord = false,
+}: ChannelsProps) {
   const localize = useLocalize();
   const queryClient = useQueryClient();
   const id = useId();
@@ -472,6 +482,7 @@ function OwnedChannels({ agentId, userId, tenantId, isAdmin = false }: ChannelsP
     contentRef.current = element;
     setContentElement(element);
   }, []);
+  const showSettings = useSetAtom(openSettingsAtom);
   const [dialog, setDialog] = useState<string | null>(null);
   const [newWorkspaceConnection, setNewWorkspaceConnection] = useState<string | null>(null);
   const [credentialMode, setCredentialMode] = useState<AgentChannel['credentialMode']>('per_user');
@@ -681,10 +692,15 @@ function OwnedChannels({ agentId, userId, tenantId, isAdmin = false }: ChannelsP
         triggerRef={rowDeleteRef}
       />
       <ChannelsDialog
+        discord={discord}
         open={libraryOpen}
         onOpenChange={setLibraryOpen}
-        onSelect={() => {
+        onSelect={(kind) => {
           setLibraryOpen(false);
+          if (kind === 'discord') {
+            setDialog('discord');
+            return;
+          }
           create.reset();
           setCredentialMode('per_user');
           setWorkspaceId('');
@@ -725,7 +741,9 @@ function OwnedChannels({ agentId, userId, tenantId, isAdmin = false }: ChannelsP
               {dialog !== 'add' && selected && <ChannelHeaderIcon channel={selected} />}
               <div className="min-w-0 space-y-1">
                 <OGDialogTitle>
-                  {localize(dialog === 'add' ? 'com_ui_channels_add_slack' : connectionTitle)}
+                  {dialog === 'discord'
+                    ? localize('com_ui_discord_channel_link')
+                    : localize(dialog === 'add' ? 'com_ui_channels_add_slack' : connectionTitle)}
                 </OGDialogTitle>
                 {dialog === 'add' && workspaces.isSuccess && !useWorkspace && (
                   <p id={`${id}-mode`} className="text-text-secondary text-sm">
@@ -742,6 +760,21 @@ function OwnedChannels({ agentId, userId, tenantId, isAdmin = false }: ChannelsP
                   event.preventDefault();
               }}
             >
+              {dialog === 'discord' && agentId && discord && (
+                <Binding
+                  agentId={agentId}
+                  principal={JSON.stringify([tenantId ?? null, userId])}
+                  portal={contentElement}
+                  openSettings={() => {
+                    setDialog(null);
+                    showSettings({
+                      tab: SettingsTabValues.ACCOUNT,
+                      section: 'connections',
+                      trigger: triggerRef.current,
+                    });
+                  }}
+                />
+              )}
               {dialog === 'add' && (
                 <div className="space-y-4 overflow-y-auto px-6 pb-6">
                   {workspaces.isLoading && <Loading label="com_ui_channels_loading" />}
@@ -890,7 +923,7 @@ function OwnedChannels({ agentId, userId, tenantId, isAdmin = false }: ChannelsP
                     }
                   />
                 ))}
-              {dialog !== 'add' && !selected && (
+              {dialog !== 'add' && dialog !== 'discord' && !selected && (
                 <p role="status">{localize('com_ui_channels_loading')}</p>
               )}
             </div>

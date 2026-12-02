@@ -197,6 +197,9 @@ const buttonVariantRecipe = cva(
         'row-action-reveal':
           'shrink-0 rounded-md text-text-secondary transition-opacity hover:bg-surface-hover-alt hover:text-text-primary data-[open]:bg-surface-active data-[open]:text-text-primary data-[open]:opacity-100 no-touch:opacity-0 no-touch:focus-visible:opacity-100 no-touch:group-focus-within:opacity-100 no-touch:group-hover:opacity-100',
         link: 'text-text-primary underline-offset-4 hover:underline',
+        /** Underlined recovery action inside an alert, using its current text color. */
+        'alert-action':
+          'h-auto rounded-sm p-0 align-baseline font-medium text-current underline underline-offset-2 hover:bg-transparent hover:opacity-80 focus-visible:ring-offset-0',
         /** A link-weight action in the accent color, such as the alternate way to confirm a sign-in. */
         'link-accent':
           'text-accent-primary underline-offset-4 hover:text-accent-primary-hover hover:underline',
