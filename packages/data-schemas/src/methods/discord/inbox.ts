@@ -103,13 +103,13 @@ export function createDiscordInboxStorage(
       const previous = async (): Promise<Outcome | null> => {
         const row = await model
           .findOne(key)
-          .select('+fingerprint state expiresAt')
+          .select('+fingerprint expiresAt')
           .readConcern('majority')
           .read('primary')
           .lean();
         if (!row) return null;
         if (row.fingerprint !== fingerprint) return { ok: false, code: 'event_conflict' };
-        if (row.state === 'expired' || row.expiresAt <= now) return { ok: false, code: 'expired' };
+        if (row.expiresAt <= now) return { ok: false, code: 'expired' };
         return { ok: true, duplicate: true };
       };
       const [stored] = await Promise.all([
