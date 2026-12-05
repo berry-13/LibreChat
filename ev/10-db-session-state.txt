@@ -1,0 +1,18 @@
+discordconsents 0
+discordreceipts 0
+discordmessagereceipts 0
+discordreservations 0
+discordroutes 0
+discordinstalls 0
+discorddmcodes 0
+channelidentities 0
+channelruns 0
+channelreplies 0
+channellanes 0
+agentchannels 0
+conversations 0
+messages 0
+files 1
+conversations titled /^Discord/: 0
+discordbindings: 1 agent agent_26hoMLaWY8kuZJZ0uNrhD channel 1571664523839021156
+docs created/updated since 2026-12-05T12:00Z touching discord/channel collections: none (only systemgrants, accessroles, prompts, users, agents, aclentries)

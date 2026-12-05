@@ -1,0 +1,7 @@
+# Discord REST, read-only, 2026-12-05T18:56:13Z
+interactions_endpoint_url https://fleet-10600k.tail0a73a8.ts.net:8443/discord/1571664063241658378/interactions
+latest message per text channel (timestamp, author):
+1219678746731221253: [('2026-12-05T13:10:00.809000+00:00', 'Test LC Channel', 0)]
+1413256882663194715: []
+1558201174891700440: [('2026-10-09T22:14:15.574000+00:00', 'Pitchguard', 0)]
+1571664523839021156: [('2026-11-16T18:53:52.337000+00:00', 'Test LC Channel', 0)]
