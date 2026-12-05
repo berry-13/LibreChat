@@ -1,0 +1,14 @@
+guild test bot roles 0
+1219678746269978826 category #Text Channels parent=- view=true send=true 
+1219678746269978827 category #Voice Channels parent=- view=true send=true 
+1219678746731221253 text #general parent=1219678746269978826 view=true send=true CANDIDATE
+1219678747213435083 voice #General parent=1219678746269978827 view=true send=true 
+1413256882663194715 text #grab parent=1219678746269978826 view=true send=true CANDIDATE
+1558201174891700440 text #mod-log parent=1219678746269978826 view=true send=true CANDIDATE
+1571664523839021156 text #librechat parent=1219678746269978826 view=true send=true CANDIDATE
+admin false
+#general overwrites none
+#grab overwrites none
+#mod-log overwrites none
+#librechat overwrites role:@everyone allow=0 deny=0
+@everyone perms has VIEW/SEND true true

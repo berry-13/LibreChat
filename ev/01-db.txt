@@ -1,0 +1,10 @@
+{
+  _id: '063ab259-4a4e-4a92-b9d5-7e4385c522e4',
+  applicationId: '1571664063241658378',
+  credentialEpoch: 0,
+  guildId: '1219678746269978825',
+  state: 'active',
+  __v: 0,
+  name: 'test'
+}
+discordinstalls 0 discordguilds 1 discordbindings 0 agentchannels 0
