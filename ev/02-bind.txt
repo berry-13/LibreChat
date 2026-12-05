@@ -1,0 +1,9 @@
+check 2: bind #librechat (1571664523839021156) in guild test (1219678746269978825) to agent 'Discord test agent'
+date: 2026-12-05T14:24:42+01:00  head: 4877f35db
+agent agent_26hoMLaWY8kuZJZ0uNrhD openAI gpt-6-astra author ObjectId('6b1128e2e70662f6f0f3d1c3')
+acl permBits (15 = VIEW|EDIT|DELETE|SHARE): [15,15]
+binding guild 1219678746269978825 channel 1571664523839021156 agent agent_26hoMLaWY8kuZJZ0uNrhD createdBy 6b1128e2e70662f6f0f3d1c3
+bindings for agent: 1
+backend.log errors/warns since the bind (14:22 onward): 0
+services: active active active active 
+gateway.log: only historic discord_worker_unavailable x20 (last write Dec 4 20:46), no new lines
