@@ -32,14 +32,14 @@ Base: `origin/dev` at `41df29596`. Backend, routes, data shapes and query keys s
 | Part | Reused |
 | --- | --- |
 | Panel shell | `PanelHeader`, `PanelContent` (skeleton/empty), `PanelFooter`, `NoMatches`, `FilterInput`, `EmptyState`, `Skeleton` |
-| Row | `Button` (`ghost` primary, `row-action-reveal` for More in a fixed slot, so hover never shifts layout), `TooltipAnchor`, `ProviderIcon`, `describeCadence`, `eventLabels`, `status-*` tokens |
+| Row | `Button` (`row-content` for the row itself, `row-action-reveal` for More in a fixed slot, so hover never shifts layout), `TooltipAnchor`, `ProviderIcon`, `describeCadence`, `eventLabels`, `status-*` tokens |
 | Create | `DropdownPopup` + `Ariakit.MenuButton` rendering `Button` (Share/Export contract) |
-| Editor | `BackButton`, `Input`, `Textarea`, `Label`, `Radio`, `TimePicker`, `ControlCombobox`, `Switch`, `Alert`; schedule fields from `SidePanel/Schedules/{form,Fields,Timing}`; event rules from `Events/Conditions`; `Leave` + `useUnloadGuard` for unsaved edits |
+| Editor | `BackButton`, `Input`, `Textarea`, `Label` (`section` variant for the field headings), `Radio`, `TimePicker`, `ControlCombobox`, `Switch`, `Alert`; schedule fields from `SidePanel/Schedules/{form,Fields,Timing}`; event rules from `Events/Conditions`; `Leave` + `useUnloadGuard` for unsaved edits |
 | Full page | `Workspace/Page/*`, `page.css` |
 | Activity | `VirtualizedDataTable`, `Dropdown`, `EmptyState`, `OpenSidebar` |
 | Connections | `Events/Connections`, `Sources`, `Letters`, Settings registry |
 
-New code is feature-local: the panel, the row, the editor form and the Activity columns. No new primitive or token is needed.
+The prototype restyled `Button` and `Label` with utilities; the repo's `shadcn/no-restyle` lint rejects that, so phase 2 uses the variants named above and adds none. New code is feature-local: the panel, the row, the editor form and the Activity columns. No new primitive or token is needed.
 
 ## Accessibility
 
