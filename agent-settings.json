@@ -1,0 +1,1 @@
+{"hooks":{"PreToolUse":[{"matcher":".*","hooks":[{"type":"command","command":"/usr/bin/python3 -I /home/fleet/.ramtmp/fast-anything/guard.py"}]}]}}

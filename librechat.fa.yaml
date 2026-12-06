@@ -1,0 +1,13 @@
+version: 1.3.11
+cache: true
+endpoints:
+  custom:
+    - name: 'Mock'
+      apiKey: 'mock-not-a-secret'
+      baseURL: 'http://127.0.0.1:9/v1'
+      models:
+        default:
+          - 'mock-model'
+        fetch: false
+      titleConvo: false
+      modelDisplayLabel: 'Mock'

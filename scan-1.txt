@@ -1,0 +1,29 @@
+⚡ fast-anything v1.7.0
+▸ profiling node /home/fleet/.ramtmp/fast-anything/run.cjs
+  stopping it after 45s
+✓ node /home/fleet/.ramtmp/fast-anything/run.cjs ran in 15.77s under the profiler
+  times include the profiler's overhead; --calibrate also times the app without it
+
+   #  function                        total              self      calls  verdict
+   1  …requireJwtAuth.requireJwtAuth  ▎           3.2%   0.0%          -  ✓ port it
+                                    ! declared with const, it's declared with let while the port is switched on
+                                    ! calls getAuthenticatedUserId, getAuthStrategies, they get ported together with it
+                                    ! no TypeScript types, types are inferred from recorded calls
+   2  …st.index.runWithTenantContext  ▎           2.7%   0.0%          -  ✓ port it
+                                    ! calls hasTenantContext, they get ported together with it
+                                    ! no TypeScript types, types are inferred from recorded calls
+   3  …x.countFormattedMessageTokens  ▏           1.4%   0.0%          -  · too small to matter
+   4  …oudFrontAuthCookiesMiddleware  ▏           1.3%   0.0%          -  · too small to matter
+   5  …chemas.dist.index.runAsSystem  ▏           0.7%   0.0%          -  · too small to matter
+   6  …ist.index.buildRequestContext              0.3%   0.0%          -  · too small to matter
+   7  …x.capabilityContextMiddleware  ▍           3.7%   0.0%          -  ✗ does I/O: worker_threads.isMainThread
+   8  ….dist.index.attachAuditPolicy  ▍           3.5%   0.0%          -  ✗ method or nested function (top-level functions and static methods only for now)
+   9  …Auth.authenticateWithStrategy  ▎           3.1%   0.0%          -  ✗ method or nested function (top-level functions and static methods only for now)
+  10  api.server.index.startServer    ▎           2.5%   0.0%          -  ✗ async
+
+  ! only 0.8% of the run is in your own named functions; the rest went to node:internal 21%, mongoose 10%, mongodb 8%
+  ! this profiler samples the stack instead of counting calls, so there are no call counts
+  ! your biggest function takes only 4% of the run: the rest is outside your functions (top-level code, the runtime, libraries, startup), which a port can't speed up
+
+  what the app printed is in /home/fleet/cow/worktrees/librechat/scorpionfish/.fast/app.log
+  → fast-anything port api.server.middleware.requireJwtAuth.requireJwtAuth

@@ -1,0 +1,1 @@
+fast-anything 1.7.0 experiment on LibreChat dev (6c59512d86), 2026-12-06. Untrusted tool, run on one host with a throwaway DB (LibreChat_fastanything), no provider keys, agent confined by guard.py hook. Nothing pushed upstream, nothing enabled permanently.

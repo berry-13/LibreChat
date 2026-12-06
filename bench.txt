@@ -1,0 +1,14 @@
+⚡ fast-anything v1.7.0
+▸ timing node /home/fleet/.ramtmp/fast-anything/run.cjs (5 rounds of JavaScript twice and Rust once, rotated)
+
+  JavaScript   ████████████████████████ 16.26s
+  Rust         ███████████████████████▋ 15.97s
+
+✓ node /home/fleet/.ramtmp/fast-anything/run.cjs is 1.0× faster end to end (median of 5 rounds, 1.0–1.3×; CPU time 1.0×; A/A ±22.3%)
+! that's within run-to-run noise: the original alone varies by up to ±22.3% between runs. More rounds may settle it:  fast-anything bench --runs 15
+! the original prints something different from run to run, so its output can't be compared with the Rust ports'
+  → fast-anything report
+
+real	4m35.978s
+user	4m26.312s
+sys	0m16.701s
