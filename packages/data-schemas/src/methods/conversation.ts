@@ -3956,9 +3956,9 @@ export function createConversationMethods(
     }
 
     if (projectId === 'unassigned') {
-      filters.push({
-        $or: [{ chatProjectId: null }, { chatProjectId: { $exists: false } }],
-      } as FilterQuery<IConversation>);
+      /* `null` already matches a missing field; the `$exists` branch only made the planner
+         fetch every row twice. */
+      filters.push({ chatProjectId: null } as FilterQuery<IConversation>);
     } else if (projectId) {
       filters.push({ chatProjectId: projectId } as FilterQuery<IConversation>);
     }
