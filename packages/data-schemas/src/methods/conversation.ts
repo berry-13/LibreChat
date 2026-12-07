@@ -128,6 +128,7 @@ const MEILI_SEARCH_LIMIT = 1000;
 /** Ceiling for a single conversation page; the sidebar's largest request is 100. */
 const MAX_CONVO_PAGE_SIZE = 100;
 const DEFAULT_CONVO_PAGE_SIZE = 25;
+const SHARED_LINK_BATCH_SIZE = 10_000;
 const nextMonotonicStamp = (previous?: Date): Date => {
   const previousMs = previous?.getTime() ?? 0;
   return new Date(Math.max(Date.now(), Number.isFinite(previousMs) ? previousMs + 1 : 0));
@@ -4153,6 +4154,8 @@ export function createConversationMethods(
       const links = await (SharedLink as Model<ISharedLink>)
         .find({ user, ...activeExpirationFilter<ISharedLink>() })
         .select('conversationId tenantId -_id')
+        /* Every link is read; one batch avoids a getMore past the driver's default 101. */
+        .batchSize(SHARED_LINK_BATCH_SIZE)
         .lean<Pick<ISharedLink, 'conversationId' | 'tenantId'>[]>();
       const byTenant = new Map<string | null, string[]>();
       for (const { conversationId, tenantId } of links) {
