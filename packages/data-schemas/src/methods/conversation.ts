@@ -4130,9 +4130,9 @@ export function createConversationMethods(
         if (primary != null && (!descending || !sortFieldIsNullable)) {
           range = { [finalSortBy]: { [inclusive]: primaryValue } };
         } else if (primary != null) {
-          range = {
-            $or: [{ [finalSortBy]: { [inclusive]: primaryValue } }, { [finalSortBy]: null }],
-          };
+          /* `$lte` stops at its own type and an `$or` with the missing group gives no bounds;
+             `$not: { $gt }` keeps both in one range that ends at the boundary. */
+          range = { [finalSortBy]: { $not: { $gt: primaryValue } } };
         } else if (descending) {
           range = { [finalSortBy]: null, [secondaryField]: { [inclusive]: secondaryValue } };
         }
