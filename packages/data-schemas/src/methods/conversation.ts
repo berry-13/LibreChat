@@ -4146,6 +4146,35 @@ export function createConversationMethods(
       }
     }
 
+    if (sharedOnly) {
+      /* An owner shares few chats next to how many they have: read the active links once and
+         keep only the conversations they name, instead of streaming every conversation past a
+         link lookup. A link counts only in its own conversation's tenant, as before. */
+      const links = await (SharedLink as Model<ISharedLink>)
+        .find({ user, ...activeExpirationFilter<ISharedLink>() })
+        .select('conversationId tenantId -_id')
+        .lean<Pick<ISharedLink, 'conversationId' | 'tenantId'>[]>();
+      const byTenant = new Map<string | null, string[]>();
+      for (const { conversationId, tenantId } of links) {
+        const ids = byTenant.get(tenantId ?? null);
+        if (ids) {
+          ids.push(conversationId);
+        } else {
+          byTenant.set(tenantId ?? null, [conversationId]);
+        }
+      }
+      if (byTenant.size === 0) {
+        return { conversations: [], nextCursor: null };
+      }
+      const scopes = [...byTenant].map(([tenantId, ids]) => ({
+        tenantId,
+        conversationId: { $in: ids },
+      }));
+      filters.push(
+        (scopes.length === 1 ? scopes[0] : { $or: scopes }) as FilterQuery<IConversation>,
+      );
+    }
+
     const query: FilterQuery<IConversation> =
       filters.length === 1 ? filters[0] : ({ $and: filters } as FilterQuery<IConversation>);
 
@@ -4161,7 +4190,7 @@ export function createConversationMethods(
       const fields =
         'conversationId endpoint title titleSetByUser titleRevision createdAt updatedAt archivedAt isArchived user model agent_id assistant_id spec iconURL chatProjectId pinned lastResponseAt lastResponseMessageId lastResponseIsManual isMarkedUnread lastSeenAt codeEnvironmentMode codeWorkspaces';
       let convos: IConversation[];
-      if (sharedOnly || hasFiles) {
+      if (hasFiles) {
         // DocumentDB 5.0 cannot correlate a lookup. Stream the sorted candidates and
         // intersect bounded batches, keeping the tenant in each foreign match.
         type Candidate = IConversation & { attached: boolean };
@@ -4185,7 +4214,7 @@ export function createConversationMethods(
         const key = (row: Pick<IConversation, 'conversationId' | 'tenantId'>) =>
           JSON.stringify([row.conversationId, row.tenantId ?? null]);
         const matching = async (
-          model: Model<IMessage> | Model<ISharedLink>,
+          model: Model<IMessage>,
           identities: { conversationId: string; tenantId: string | null }[],
           filter: Record<string, unknown>,
         ) => {
@@ -4218,7 +4247,6 @@ export function createConversationMethods(
           }>(pipeline);
           return new Set(rows.map((row) => key(row._id)));
         };
-        const active = activeExpirationFilter();
         const Message = mongoose.models.Message as Model<IMessage> | undefined;
         convos = [];
         try {
@@ -4235,11 +4263,10 @@ export function createConversationMethods(
               tenantId: tenantId ?? null,
             }));
             /* A row whose own `files` already qualifies needs no message lookup. */
-            const unattached = hasFiles ? identities.filter((_, i) => !batch[i].attached) : [];
-            const [shares, messages] = await Promise.all([
-              sharedOnly ? matching(SharedLink, identities, active) : null,
-              hasFiles && Message && unattached.length > 0
-                ? matching(Message, unattached, {
+            const unattached = identities.filter((_, i) => !batch[i].attached);
+            const messages =
+              Message && unattached.length > 0
+                ? await matching(Message, unattached, {
                     $or: [
                       { 'files.0': { $exists: true } },
                       { 'attachments.file_id': { $type: 'string' } },
@@ -4250,11 +4277,10 @@ export function createConversationMethods(
                       { 'content.file_id': { $type: 'string' } },
                     ],
                   })
-                : null,
-            ]);
+                : null;
             for (const { attached, tenantId, ...row } of batch) {
               const id = key({ conversationId: row.conversationId, tenantId });
-              if ((!shares || shares.has(id)) && (!hasFiles || attached || messages?.has(id))) {
+              if (attached || messages?.has(id)) {
                 convos.push(row as IConversation);
                 if (convos.length > pageSize) break;
               }
