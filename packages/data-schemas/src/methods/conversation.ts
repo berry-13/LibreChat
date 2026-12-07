@@ -4177,7 +4177,11 @@ export function createConversationMethods(
               },
             },
           },
-        ]).cursor({ batchSize: MAX_CONVO_PAGE_SIZE });
+        ])
+          /* `cursor()` sizes only the first batch; without the option every getMore asks for
+             a thousand rows, most of which a page never reads. */
+          .option({ batchSize: MAX_CONVO_PAGE_SIZE })
+          .cursor({ batchSize: MAX_CONVO_PAGE_SIZE });
         const key = (row: Pick<IConversation, 'conversationId' | 'tenantId'>) =>
           JSON.stringify([row.conversationId, row.tenantId ?? null]);
         const matching = async (
@@ -4230,10 +4234,12 @@ export function createConversationMethods(
               conversationId,
               tenantId: tenantId ?? null,
             }));
+            /* A row whose own `files` already qualifies needs no message lookup. */
+            const unattached = hasFiles ? identities.filter((_, i) => !batch[i].attached) : [];
             const [shares, messages] = await Promise.all([
               sharedOnly ? matching(SharedLink, identities, active) : null,
-              hasFiles && Message
-                ? matching(Message, identities, {
+              hasFiles && Message && unattached.length > 0
+                ? matching(Message, unattached, {
                     $or: [
                       { 'files.0': { $exists: true } },
                       { 'attachments.file_id': { $type: 'string' } },
