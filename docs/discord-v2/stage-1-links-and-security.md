@@ -1,19 +1,29 @@
 # Stage 0 remainder and Stage 1: provider links and the security core
 
-Stack `discord-v2`, based on `feat/discord-signed-deployment`. Ten links, bottom to top.
+Stack `discord-v2`, based on `feat/discord-signed-deployment`. Twelve links, bottom to top.
 
-| # | Branch | Kind | Content |
-| --- | --- | --- | --- |
-| 1 | `feat/discord-decision-telemetry` | backend | Structured ingress, worker and delivery decision logs; Prometheus series; gateway `traceparent` |
-| 2 | `feat/discord-key-hierarchy` | backend | HKDF-SHA256 subkeys, `v4:` envelopes with AAD, `v3:` dual reader, previous-key reader |
-| 3 | `feat/discord-management-guard` | backend | Per-principal management rate limits, provider metadata cache, app-ID squatting regression |
-| 4 | `fix/discord-erasure-batches` | backend | Batched, revision-guarded guild erasure (berry-13/LibreChat#534) |
-| 5 | `feat/channel-provider-links-api` | backend | `/api/channels/links/summary`, paginated `/:provider`, fenced single and bulk revoke (berry-13/LibreChat#533) |
-| 6 | `feat/channel-provider-links-ui` | frontend | Provider summary rows and the Manage dialog for Slack and Discord |
-| 7 | `feat/discord-link-proof-storage` | backend | Linking mode config, actor handle, proof state storage, proof election, PIN attempt fence |
-| 8 | `feat/discord-link-oauth-proof` | backend | 1-click PKCE `identify` proof on accept and callback; the Discord confirm button is removed |
-| 9 | `feat/discord-link-modal-pin` | backend | Mutual-proof modal fallback: signed components, synchronous modal response, PIN verification |
-| 10 | `feat/discord-link-consent-ui` | frontend | Consent page for both modes, proof result page |
+| # | PR | Branch | Kind | Content |
+| --- | --- | --- | --- | --- |
+| 1 | #19655 | `feat/discord-decision-telemetry` | backend | Structured ingress, worker and delivery decision logs; Prometheus series; gateway `traceparent` |
+| 2 | #19656 | `feat/discord-key-hierarchy` | backend | HKDF-SHA256 subkeys, `v4:` envelopes with AAD, `v3:` dual reader, previous-key reader |
+| 3 | #19657 | `fix/discord-erasure-batches` | backend | Batched, revision-guarded guild erasure (berry-13/LibreChat#534) |
+| 4 | #19660 | `feat/channel-link-storage` | backend | Provider link contracts, paginated and bounded link storage (berry-13/LibreChat#533) |
+| 5 | #19661 | `feat/channel-provider-links-api` | backend | `/api/channels/links/summary`, paginated `/:provider`, fenced single and bulk revoke |
+| 6 | #19662 | `feat/discord-management-guard` | backend | Per-user management rate limits, provider metadata cache, app-ID squatting regression |
+| 7 | #19663 | `feat/channel-provider-links-ui` | frontend | Provider summary rows and the Manage dialog for Slack and Discord |
+| 8 | #19664 | `feat/discord-link-proof-storage` | backend | Linking config, actor handle, proof state storage, proof election, PIN attempt fence |
+| 9 | #19665 | `feat/discord-identity-exchange` | backend | Identify-only PKCE authorize URL and code exchange in the provider client |
+| 10 | #19666 | `feat/discord-link-oauth-proof` | backend | OAuth identity proof on accept and callback; the Discord confirm button is removed |
+| 11 | #19667 | `feat/discord-link-oauth-ui` | frontend | Consent page for the OAuth proof and the link result page |
+| 12 | #19671 | `feat/discord-link-modal-pin` | full stack | Mutual-proof modal fallback: signed components, synchronous modal, PIN verification, code display |
+
+GitHub stack: https://github.com/LibreChat-AI/LibreChat/stack/19669
+
+Differences from the first draft of this document, as built: the modal submit reuses the `confirm`
+command name instead of a new `pin` command; PIN attempts are a set of counted interaction ids
+(`pinEvents`), so retries never consume an attempt; the authorize URL sets no `prompt`, so a first
+time user can consent; link counts in Settings are labelled connections; bulk revoke reads its
+complete snapshot (up to 10,000 rows) before the first write.
 
 ## 1. Decision telemetry (link 1)
 
