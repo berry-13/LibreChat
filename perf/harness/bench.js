@@ -101,6 +101,13 @@ async function buildCatalog(app, manifest) {
   const unassigned = { ...recent, projectId: 'unassigned' };
   const [p0, , , , , , , p7] = manifest.projects;
   const deep = await cursorAt(request, recent, 40);
+  const deeper = await cursorAt(request, recent, 200);
+  const byTitle = { sortBy: 'title', sortDirection: 'asc' };
+  const byTitleDesc = { sortBy: 'title', sortDirection: 'desc' };
+  const archive = { isArchived: true, sortBy: 'archivedAt', sortDirection: 'desc' };
+  const deepTitle = await cursorAt(request, byTitle, 40);
+  const deepTitleDesc = await cursorAt(request, byTitleDesc, 40);
+  const deepArchive = await cursorAt(request, archive, 40);
   const deepUnassigned = await cursorAt(request, unassigned, 40);
   const since = new Date(T0 - 7 * DAY).toISOString();
   const probe = manifest.probes;
@@ -115,6 +122,26 @@ async function buildCatalog(app, manifest) {
       'list.deep',
       `chats list, page ${deep.page + 1}`,
       single(`/api/convos${qs({ ...recent, cursor: deep.cursor })}`),
+    ],
+    [
+      'list.deep200',
+      `chats list, page ${deeper.page + 1}`,
+      single(`/api/convos${qs({ ...recent, cursor: deeper.cursor })}`),
+    ],
+    [
+      'list.deepTitle',
+      `title sort, page ${deepTitle.page + 1}`,
+      single(`/api/convos${qs({ ...byTitle, cursor: deepTitle.cursor })}`),
+    ],
+    [
+      'list.deepTitleDesc',
+      `title sort descending, page ${deepTitleDesc.page + 1}`,
+      single(`/api/convos${qs({ ...byTitleDesc, cursor: deepTitleDesc.cursor })}`),
+    ],
+    [
+      'list.deepArchived',
+      `archived chats, page ${deepArchive.page + 1}`,
+      single(`/api/convos${qs({ ...archive, cursor: deepArchive.cursor })}`),
     ],
     [
       'list.deepUnassigned',
@@ -374,7 +401,7 @@ async function measure(app, actions, options) {
 }
 
 /** Walks whole listings: the ordered ids must be identical across experiments. */
-async function walk(app, manifest) {
+async function walk(app, manifest, maxPages = Infinity) {
   const recent = { sortBy: 'updatedAt', sortDirection: 'desc' };
   const listings = {
     all: recent,
@@ -402,7 +429,7 @@ async function walk(app, manifest) {
       const body = JSON.parse(response.text);
       ids.push(...body.conversations.map((convo) => convo.conversationId));
       cursor = body.nextCursor;
-      if (!cursor) break;
+      if (!cursor || pages >= maxPages) break;
     }
     const unique = new Set(ids).size;
     out[name] = {
@@ -444,7 +471,9 @@ async function main() {
       indexes[name] = (await db.collection(name).indexes()).map((index) => index.name);
     }
     const results = await measure(app, actions, options);
-    const walked = args.walk ? await walk(app, manifest) : undefined;
+    const walked = args.walk
+      ? await walk(app, manifest, Number(args['walk-pages'] ?? Infinity))
+      : undefined;
     const outDir = path.join(ROOT, 'perf/results', label);
     fs.mkdirSync(outDir, { recursive: true });
     const file = path.join(

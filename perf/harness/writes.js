@@ -34,8 +34,9 @@ async function main() {
   const built = [];
   for (const index of source.schema.indexes()) {
     const [key, options] = index;
+    const { background: _background, ...rest } = options ?? {};
     const started = performance.now();
-    const name = await clone.createIndex(key, { ...(options ?? {}), background: undefined });
+    const name = await clone.createIndex(key, rest);
     built.push({ name, ms: Math.round(performance.now() - started) });
   }
 

@@ -1,0 +1,2001 @@
+{
+ "label": "exp04-facet-batches",
+ "scale": "100k",
+ "at": "2026-12-07T03:19:17.274Z",
+ "options": {
+  "iterations": 100,
+  "minIterations": 15,
+  "seconds": 8,
+  "explain": false
+ },
+ "manifest": {
+  "_id": "manifest",
+  "scale": "100k",
+  "mainUser": "64b000000000000000000001",
+  "probes": {
+   "m4": {
+    "conversationId": "8d4da630-d88d-421b-a0e7-96d7251b2665",
+    "messages": 4
+   },
+   "m40": {
+    "conversationId": "f123e210-abca-4c76-bf64-83acda782680",
+    "messages": 40
+   },
+   "m200": {
+    "conversationId": "3e0681f7-82ca-4885-aed3-cbc8a70294e4",
+    "messages": 200
+   },
+   "m1000": {
+    "conversationId": "3652e6bd-ee3b-4ec2-a8fa-bb21a51d436e",
+    "messages": 1000
+   }
+  },
+  "projects": [
+   "67f70a0000000000b2d05e14",
+   "67f85b8000000000b2d05e15",
+   "67f9ad0000000000b2d05e16",
+   "67fafe8000000000b2d05e17",
+   "67fc500000000000b2d05e18",
+   "67fda18000000000b2d05e19",
+   "67fef30000000000b2d05e1a",
+   "6800448000000000b2d05e1b"
+  ],
+  "tags": [
+   "work",
+   "personal",
+   "research",
+   "... 9 more"
+  ],
+  "agents": [
+   "agent_fba010538f6a743fdc364",
+   "agent_ba33e2eb9c17ea79dcb6e",
+   "agent_0ece87ab1afde97a8ebb5",
+   "... 17 more"
+  ],
+  "searchTerms": {
+   "common": "kubernetes",
+   "rare": "zephyrine"
+  },
+  "counts": {
+   "conversations": 110000,
+   "messages": 2445832,
+   "mainConversations": 100000,
+   "mainMessages": 2214618
+  },
+  "searchHits": {
+   "kubernetes": {
+    "convos": 1000,
+    "messages": 1000
+   },
+   "zephyrine": {
+    "convos": 19,
+    "messages": 50
+   }
+  },
+  "indexBuildMs": {
+   "Conversation": 5513,
+   "Message": 113952,
+   "File": 631,
+   "SharedLink": 125,
+   "ConversationTag": 74,
+   "ChatProject": 93,
+   "Agent": 218,
+   "User": 322,
+   "AgentTriggerDelivery": 1393,
+   "AgentTriggerLaneSequence": 30
+  },
+  "insertSeconds": 77
+ },
+ "indexes": {
+  "conversations": [
+   "_id_",
+   "conversationId_1",
+   "user_1",
+   "... 27 more"
+  ],
+  "messages": [
+   "_id_",
+   "messageId_1",
+   "conversationId_1",
+   "... 15 more"
+  ],
+  "agenttriggerdeliveries": [
+   "_id_",
+   "user_1",
+   "tenantId_1",
+   "... 19 more"
+  ]
+ },
+ "results": [
+  {
+   "name": "list.hasFiles",
+   "description": "has-files facet",
+   "requests": 1,
+   "statuses": [
+    200
+   ],
+   "bodyBytes": 13842,
+   "hash": "53961dd4eaff6e05adaaf759f1f90e45840c78e3cce3245068a755fc7518d9f4",
+   "roundTrips": 8,
+   "roundTripsBy": {
+    "aggregate:conversations": 1,
+    "aggregate:messages": 3,
+    "getMore:conversations": 2,
+    "killCursors:conversations": 1,
+    "find:sharedlinks": 1
+   },
+   "ops": [
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "conversations",
+     "keysExamined": 269,
+     "docsExamined": 269,
+     "nreturned": 100,
+     "millis": 7,
+     "planningMicros": 2992,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41656,
+     "shape": {
+      "$and": [
+       {
+        "user": "64b000000000000000000001"
+       },
+       {
+        "$or": [
+         {
+          "isArchived": false
+         },
+         {
+          "isArchived": {
+           "$exists": false
+          }
+         }
+        ]
+       },
+       {
+        "$or": [
+         {
+          "isTemporary": false,
+          "expiredAt": null
+         },
+         {
+          "isTemporary": false,
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:07.818Z"
+          }
+         },
+         {
+          "isTemporary": null,
+          "expiredAt": null
+         }
+        ]
+       },
+       {
+        "subagentThread": {
+         "$exists": false
+        }
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "messages",
+     "keysExamined": 2211,
+     "docsExamined": 2124,
+     "nreturned": 0,
+     "millis": 24,
+     "planningMicros": 23909,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1, createdAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 107,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "6170dd5c-4599-48c5-8450-e7ba2a461f66",
+          "07cd9009-df8a-4804-b521-9d76e56a7559",
+          "9dc42c9e-1a14-458c-81ea-7233b78cf640",
+          "... 84 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "files.0": {
+           "$exists": true
+          }
+         },
+         {
+          "attachments.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "attachments.filepath": {
+           "$type": "string",
+           "$gt": ""
+          }
+         },
+         {
+          "content.files.0": {
+           "$exists": true
+          }
+         },
+         {
+          "content.file.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "content.image_file.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "content.file_id": {
+           "$type": "string"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41247,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "messages",
+     "keysExamined": 1912,
+     "docsExamined": 1821,
+     "nreturned": 0,
+     "millis": 8,
+     "planningMicros": 8367,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1, createdAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 107,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "e95bb05b-c917-4a08-ac3e-9c4ca06a706e",
+          "4f2fecc4-cedc-479e-bea7-0c6488933ca6",
+          "cc8c31c1-2204-46a5-b695-533e2f452eec",
+          "... 88 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "files.0": {
+           "$exists": true
+          }
+         },
+         {
+          "attachments.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "attachments.filepath": {
+           "$type": "string",
+           "$gt": ""
+          }
+         },
+         {
+          "content.files.0": {
+           "$exists": true
+          }
+         },
+         {
+          "content.file.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "content.image_file.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "content.file_id": {
+           "$type": "string"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 297,
+     "docsExamined": 297,
+     "nreturned": 100,
+     "millis": 1,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41226,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "messages",
+     "keysExamined": 1443,
+     "docsExamined": 1357,
+     "nreturned": 0,
+     "millis": 4,
+     "planningMicros": 4558,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1, createdAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 107,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "f55659e3-a679-4b74-9663-3f30a6d330bf",
+          "d33eacd9-e535-4b18-b445-7bf6559a6d65",
+          "fcdc0936-f52f-479c-80db-9c12d4df5228",
+          "... 83 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "files.0": {
+           "$exists": true
+          }
+         },
+         {
+          "attachments.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "attachments.filepath": {
+           "$type": "string",
+           "$gt": ""
+          }
+         },
+         {
+          "content.files.0": {
+           "$exists": true
+          }
+         },
+         {
+          "content.file.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "content.image_file.file_id": {
+           "$type": "string"
+          }
+         },
+         {
+          "content.file_id": {
+           "$type": "string"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "killCursors",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "",
+     "hasSortStage": false,
+     "fromPlanCache": false,
+     "responseLength": 131,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "query",
+     "command": "find",
+     "collection": "sharedlinks",
+     "keysExamined": 25,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 175,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 192,
+     "shape": {
+      "$or": [
+       {
+        "expiredAt": null
+       },
+       {
+        "expiredAt": {
+         "$gt": "2026-12-07T03:19:07.889Z"
+        }
+       }
+      ],
+      "user": "64b000000000000000000001",
+      "conversationId": {
+       "$in": [
+        "3f5fa643-f3fc-48fe-9c69-b3a7301d8757",
+        "a0704dfe-2a4f-4ee9-95f3-bbce3b595368",
+        "2ffb776c-be77-4c1b-b79a-b87b62885847",
+        "... 22 more"
+       ]
+      }
+     },
+     "sort": null
+    }
+   ],
+   "serverOps": 8,
+   "keysExamined": 6157,
+   "docsExamined": 5869,
+   "nreturned": 301,
+   "serverMillis": 44,
+   "planningMicros": 40001,
+   "latency": {
+    "n": 100,
+    "p50": 23.153932,
+    "p95": 25.537559,
+    "mean": 23.431858359999996
+   }
+  },
+  {
+   "name": "list.sharedOnly",
+   "description": "shared facet",
+   "requests": 1,
+   "statuses": [
+    200
+   ],
+   "bodyBytes": 13584,
+   "hash": "dfbd506ed29a31853e98065317ba9d6fb186dd6ed35e140edfc770e313b07cc3",
+   "roundTrips": 49,
+   "roundTripsBy": {
+    "aggregate:conversations": 1,
+    "aggregate:sharedlinks": 24,
+    "getMore:conversations": 23,
+    "killCursors:conversations": 1
+   },
+   "ops": [
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "conversations",
+     "keysExamined": 269,
+     "docsExamined": 269,
+     "nreturned": 100,
+     "millis": 1,
+     "planningMicros": 642,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41656,
+     "shape": {
+      "$and": [
+       {
+        "user": "64b000000000000000000001"
+       },
+       {
+        "$or": [
+         {
+          "isArchived": false
+         },
+         {
+          "isArchived": {
+           "$exists": false
+          }
+         }
+        ]
+       },
+       {
+        "$or": [
+         {
+          "isTemporary": false,
+          "expiredAt": null
+         },
+         {
+          "isTemporary": false,
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         },
+         {
+          "isTemporary": null,
+          "expiredAt": null
+         }
+        ]
+       },
+       {
+        "subagentThread": {
+         "$exists": false
+        }
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 476,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "6170dd5c-4599-48c5-8450-e7ba2a461f66",
+          "07cd9009-df8a-4804-b521-9d76e56a7559",
+          "9dc42c9e-1a14-458c-81ea-7233b78cf640",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41247,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 2,
+     "docsExamined": 2,
+     "nreturned": 2,
+     "millis": 0,
+     "planningMicros": 442,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 260,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "e95bb05b-c917-4a08-ac3e-9c4ca06a706e",
+          "4f2fecc4-cedc-479e-bea7-0c6488933ca6",
+          "cc8c31c1-2204-46a5-b695-533e2f452eec",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 297,
+     "docsExamined": 297,
+     "nreturned": 100,
+     "millis": 1,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41226,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 3,
+     "docsExamined": 3,
+     "nreturned": 3,
+     "millis": 0,
+     "planningMicros": 416,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 335,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "f55659e3-a679-4b74-9663-3f30a6d330bf",
+          "d33eacd9-e535-4b18-b445-7bf6559a6d65",
+          "fcdc0936-f52f-479c-80db-9c12d4df5228",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 40970,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 392,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "b3a96487-89a4-469d-b5f9-41e2b9f41316",
+          "b9d679d0-b49f-454a-894e-8d1d0d2f4c81",
+          "7d48a00d-e473-4ae3-9454-ce7abd430bad",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 596,
+     "docsExamined": 596,
+     "nreturned": 100,
+     "millis": 2,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41662,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 398,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "3d7259d3-d859-43d1-a253-c086ed86539d",
+          "9346ad76-a1f5-413d-8bc4-a0cf820693c2",
+          "912df416-4c1e-407a-8e27-d0e903a5e6ad",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41458,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 3,
+     "docsExamined": 3,
+     "nreturned": 3,
+     "millis": 0,
+     "planningMicros": 407,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 335,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "8db4d4ee-4006-4a67-af08-18885fc288e3",
+          "d099f03e-3092-41a6-89d4-d816a4f2ef10",
+          "c75df021-c20f-41a1-b6f6-1ccf865d0fce",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41955,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 403,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "c6bc0307-0357-4636-a3a9-47dc976fa3e6",
+          "07c779e5-e789-426c-ba59-db04f039c70a",
+          "509fa16f-1dde-4452-94da-2b97f054d2b8",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41908,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 2,
+     "docsExamined": 2,
+     "nreturned": 2,
+     "millis": 0,
+     "planningMicros": 403,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 260,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "ce260243-20df-4f0b-8e62-c22e351a3e94",
+          "515147df-5c64-4b30-814e-1cc85fc99f7a",
+          "84c66904-e04d-45b4-badb-ee7dc8a9a586",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41978,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 393,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "b650cb98-a1a9-4b58-900b-a9046a1e9cde",
+          "4a2f32fc-2b1e-4908-aaf9-d26990c2a3fe",
+          "d25ca6a3-865e-402b-9acb-3968c7c5db5f",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 1195,
+     "docsExamined": 1195,
+     "nreturned": 100,
+     "millis": 3,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41591,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 410,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "2a41688d-a919-4ec0-a479-9b8c59586d97",
+          "97db9eb8-0b73-4673-85a6-479d7d8c255c",
+          "a7dc2c2b-4ed3-4dba-8ee0-05cef2754bd2",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41243,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 3,
+     "docsExamined": 3,
+     "nreturned": 3,
+     "millis": 0,
+     "planningMicros": 404,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 335,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "c238c5b8-e2ef-4a51-8257-e9c0702e9b1d",
+          "07ebc7a6-1d47-4f0e-8a70-be677116525d",
+          "6d560d4b-fab1-4133-9f71-868d6f466989",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41304,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 512,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "c4b15151-4565-4f34-a89c-498f0290f081",
+          "53c910fb-fa19-4640-b27a-913266e52cc3",
+          "48692030-d5f5-4e8b-868b-4cb636481cfc",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41604,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 402,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "3d59747c-84d9-4b65-b97b-0cbda74a01c4",
+          "6306c489-2cd8-4dab-8423-324d34e106ce",
+          "f8f6ea64-ee09-4d5d-9167-8067c47807ab",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41536,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 402,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "807dc4f6-40df-467f-bc6f-024c16262229",
+          "1856cb25-a972-4faa-bd87-82d78c649369",
+          "71b54959-da63-4321-88e7-25aacf49c5f8",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41818,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 2,
+     "docsExamined": 2,
+     "nreturned": 2,
+     "millis": 0,
+     "planningMicros": 409,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 260,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "d21369e7-ef52-4a90-97e8-266d99cea090",
+          "ed2aee55-afb8-4df4-966e-435cf12ccb2c",
+          "0a710057-5774-48d9-af22-08273c742484",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41878,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 399,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "487f32db-4ac0-41b1-bdf6-73a45a3fe0b0",
+          "59d152d6-e9a7-4b54-b3c4-ebfdef524aff",
+          "e4dc167a-7026-4f8c-840e-f05d431bb421",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41973,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 2,
+     "docsExamined": 2,
+     "nreturned": 2,
+     "millis": 0,
+     "planningMicros": 394,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 260,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "ca7ae863-ee60-4825-bd22-5ff9d7dbbb89",
+          "1de148c1-1137-4d38-ba24-4aa6e858e402",
+          "f1b75d41-52b9-4054-9b62-76d40e68a660",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41445,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 380,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "867b8873-401f-4593-8125-2d6f8c6a29e6",
+          "3be32861-55e6-4961-9ada-fce739c8e611",
+          "cf8d8ab0-215e-459d-be44-46c5a38c1c0d",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41273,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 385,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "3e2fdc3a-056b-4da0-9b8a-de8cf9c32b7d",
+          "72893e3e-e9c9-4f50-9236-782d3bb9faa4",
+          "0775f76b-d4b8-430f-b6ea-d3861eaaa592",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 40900,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 377,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "5206750d-02f8-4fb7-b352-fe2717a575e8",
+          "25275aeb-af5f-4092-8fca-915e93af9f94",
+          "48b524a0-c014-4922-b3bb-139b1ac6cc7d",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 2463,
+     "docsExamined": 2463,
+     "nreturned": 100,
+     "millis": 7,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41575,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 419,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 110,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "7bd4451e-d854-4f9c-ab2d-3c7832d79180",
+          "8ec82d54-a992-4ca7-be23-70613b0653b1",
+          "7d28d1ea-1347-4c8a-b65e-6e20cc5e985e",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41176,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 392,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "d56f87b1-9d16-4407-901a-f2b646d1ee12",
+          "b695d959-e5ef-454e-870d-093cf4ddfecc",
+          "ba4205bf-7c40-46b7-9af1-bb8cd248675a",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41764,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 393,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "f987e72e-13bf-4b5d-87b3-94a0904ce5ba",
+          "86054ae6-3925-420f-b5f4-15003bd8692d",
+          "cbfe30cc-ce28-4764-b8c6-48ab725a6447",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "getmore",
+     "command": "getMore",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 100,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "IXSCAN { user: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 41133,
+     "shape": null,
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "aggregate",
+     "collection": "sharedlinks",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 385,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 185,
+     "shape": {
+      "user": "64b000000000000000000001",
+      "$and": [
+       {
+        "tenantId": null,
+        "conversationId": {
+         "$in": [
+          "053a34d5-478e-4926-a569-927b2f16f247",
+          "654388f8-ad38-46c4-aae2-2c50e7284327",
+          "09b70799-2cd7-4b8a-b813-7982f67ae0fd",
+          "... 97 more"
+         ]
+        }
+       },
+       {
+        "$or": [
+         {
+          "expiredAt": null
+         },
+         {
+          "expiredAt": {
+           "$gt": "2026-12-07T03:19:10.387Z"
+          }
+         }
+        ]
+       }
+      ]
+     },
+     "sort": null
+    },
+    {
+     "op": "command",
+     "command": "killCursors",
+     "collection": "conversations",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 0,
+     "planSummary": "",
+     "hasSortStage": false,
+     "fromPlanCache": false,
+     "responseLength": 131,
+     "shape": null,
+     "sort": null
+    }
+   ],
+   "serverOps": 49,
+   "keysExamined": 4846,
+   "docsExamined": 4846,
+   "nreturned": 2426,
+   "serverMillis": 14,
+   "planningMicros": 10435,
+   "latency": {
+    "n": 100,
+    "p50": 67.460809,
+    "p95": 71.127553,
+    "mean": 68.04017399
+   }
+  }
+ ]
+}

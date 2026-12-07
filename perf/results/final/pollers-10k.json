@@ -1,0 +1,313 @@
+{
+ "label": "final",
+ "scale": "10k",
+ "warmupMinutes": 3.5,
+ "minutes": 4.5,
+ "totals": {
+  "opsPerMin": 13.719999999999994,
+  "docsPerMin": 11.11,
+  "keysPerMin": 20.439999999999998,
+  "millisPerMin": 7.77,
+  "planningMsPerMin": 12.559999999999999,
+  "roundTripsPerMin": 13.78
+ },
+ "roundTrips": {
+  "find:conversations": 11,
+  "find:playgroundStaging": 9,
+  "find:agenttriggerdeliveries": 28,
+  "find:agentqueuedturns": 6,
+  "find:agent_checkpoint_deletions": 2,
+  "find:agenttriggerlanesequences": 4,
+  "find:agenttriggeruserpurges": 2
+ },
+ "rows": [
+  {
+   "shape": "agenttriggerdeliveries find {$or:[{availableAt:{$lte:?},requiredWorkerCapability:{$exists:?},status:?}]} sort{_id:?,availableAt:?,claimAvailableAt:?,createdAt:?}",
+   "ops": 18,
+   "docsExamined": 0,
+   "keysExamined": 36,
+   "nreturned": 0,
+   "millis": 31,
+   "planningMicros": 41876,
+   "cached": 0,
+   "plans": {
+    "IXSCAN { status: 1, availableAt: 1, createdAt: 1 }, IXSCAN { status: 1, availableAt: 1, createdAt: 1 }, IXSCAN { status: 1, leaseUntil: 1, createdAt: 1 }, IXSCAN { status: 1, leaseUntil: 1, createdAt: 1 }, IXSCAN { status: 1, claimAvailableAt: 1, createdAt: 1 }, IXSCAN { status: 1, updatedAt: -1 }": 18
+   },
+   "opsPerMin": 4,
+   "docsPerMin": 0,
+   "keysPerMin": 8,
+   "millisPerMin": 6.89,
+   "planningMsPerMin": 9.31
+  },
+  {
+   "shape": "conversations find {playgroundPublication.until:{$lte:?}} sort{playgroundPublication.until:?}",
+   "ops": 9,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 2287,
+   "cached": 0,
+   "plans": {
+    "IXSCAN { playgroundPublication.until: 1 }": 9
+   },
+   "opsPerMin": 2,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.51
+  },
+  {
+   "shape": "playgroundStaging find {checkAt:{$lte:?}} sort{checkAt:?}",
+   "ops": 9,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 518,
+   "cached": 0,
+   "plans": {
+    "EOF": 9
+   },
+   "opsPerMin": 2,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.12
+  },
+  {
+   "shape": "agentqueuedturns find {status:?} sort{_id:?,createdAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 674,
+   "cached": 2,
+   "plans": {
+    "IXSCAN { status: 1, createdAt: 1, _id: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.15
+  },
+  {
+   "shape": "agentqueuedturns find {$and:[{$or:[{status:?,terminalReceipt.failure.code:?,terminalReceipt.outcome:?}]}],admissionId:{$exists:?},admissionStartedAt:{$exists:?},deliveryKey:{$exists:?}} sort{_id:?,admissionStartedAt:?,reconciliationAvailableAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 1,
+   "planningMicros": 1600,
+   "cached": 2,
+   "plans": {
+    "IXSCAN { deliveryKey: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0.22,
+   "planningMsPerMin": 0.36
+  },
+  {
+   "shape": "agent_checkpoint_deletions find {} sort{_id:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 158,
+   "cached": 0,
+   "plans": {
+    "EOF": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.04
+  },
+  {
+   "shape": "agenttriggerlanesequences find {publisherDeliveryId:{$exists:?},publisherStartedAt:{$exists:?}} sort{_id:?,publisherStartedAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 486,
+   "cached": 0,
+   "plans": {
+    "IXSCAN { publisherStartedAt: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.11
+  },
+  {
+   "shape": "agenttriggerdeliveries find {backgroundToolResultDeletionPendingAt:{$exists:?}} sort{_id:?,backgroundToolResultDeletionPendingAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 656,
+   "cached": 0,
+   "plans": {
+    "IXSCAN { backgroundToolResultDeletionPendingAt: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.15
+  },
+  {
+   "shape": "agenttriggerdeliveries find {batchMemberIds:{$exists:?,$ne:[]},batchMembersSettledAt:{$exists:?},status:{$in:[?]}} sort{_id:?,settledAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 930,
+   "cached": 2,
+   "plans": {
+    "IXSCAN { batchMembersSettledAt: 1, settledAt: 1, _id: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.21
+  },
+  {
+   "shape": "conversations find {_id:{$gt:?}} sort{_id:?}",
+   "ops": 2,
+   "docsExamined": 50,
+   "keysExamined": 50,
+   "nreturned": 50,
+   "millis": 0,
+   "planningMicros": 530,
+   "cached": 0,
+   "plans": {
+    "IXSCAN { _id: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 11.11,
+   "keysPerMin": 11.11,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.12
+  },
+  {
+   "shape": "agentqueuedturns find {$or:[{$or:[{deliveryState:{$in:[?]}}],status:?}]} sort{_id:?,availableAt:?,sequence:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 2,
+   "planningMicros": 3355,
+   "cached": 0,
+   "plans": {
+    "IXSCAN { status: 1, createdAt: 1, _id: 1 }, IXSCAN { status: 1, createdAt: 1, _id: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0.44,
+   "planningMsPerMin": 0.75
+  },
+  {
+   "shape": "agenttriggerdeliveries find {$or:[{status:{$in:[?]}}],stagingRecoveryAt:{$exists:?}} sort{_id:?,updatedAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 6,
+   "nreturned": 0,
+   "millis": 1,
+   "planningMicros": 1098,
+   "cached": 2,
+   "plans": {
+    "IXSCAN { status: 1, updatedAt: -1 }, IXSCAN { capabilityStatus: 1, updatedAt: 1, _id: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 1.33,
+   "millisPerMin": 0.22,
+   "planningMsPerMin": 0.24
+  },
+  {
+   "shape": "agenttriggeruserpurges find {} sort{_id:?,updatedAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 282,
+   "cached": 0,
+   "plans": {
+    "COLLSCAN": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.06
+  },
+  {
+   "shape": "agenttriggerdeliveries find {$or:[{status:{$in:[?]}}],stagingRecoveryAt:{$exists:?}} sort{_id:?,stagingRecoveryAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 870,
+   "cached": 2,
+   "plans": {
+    "IXSCAN { stagingRecoveryAt: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.19
+  },
+  {
+   "shape": "agenttriggerdeliveries find {laneCleanupPendingAt:{$exists:?},status:?} sort{_id:?,laneCleanupPendingAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 751,
+   "cached": 2,
+   "plans": {
+    "IXSCAN { laneCleanupPendingAt: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.17
+  },
+  {
+   "shape": "agenttriggerlanesequences find {cleanupRequestedAt:{$lte:?}} sort{_id:?,cleanupRequestedAt:?}",
+   "ops": 2,
+   "docsExamined": 0,
+   "keysExamined": 0,
+   "nreturned": 0,
+   "millis": 0,
+   "planningMicros": 313,
+   "cached": 0,
+   "plans": {
+    "IXSCAN { cleanupRequestedAt: 1 }": 2
+   },
+   "opsPerMin": 0.44,
+   "docsPerMin": 0,
+   "keysPerMin": 0,
+   "millisPerMin": 0,
+   "planningMsPerMin": 0.07
+  }
+ ]
+}

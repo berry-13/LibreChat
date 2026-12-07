@@ -48,10 +48,13 @@ function main() {
     for (const [name, walked] of Object.entries(base.walk)) {
       const other = head.walk[name];
       const same = other && other.hash === walked.hash && other.count === walked.count;
-      const clean = other && other.duplicates === 0 && walked.duplicates === 0;
-      if (!same || !clean) mismatches += 1;
+      /* Duplicates the baseline already returns are a pre-existing defect, reported, not new. */
+      const added = other ? other.duplicates - walked.duplicates : 0;
+      if (!same || added > 0) mismatches += 1;
+      const note =
+        walked.duplicates > 0 ? ` (baseline also: ${walked.duplicates}, pre-existing)` : '';
       console.log(
-        `walk ${name}: ${walked.count} rows -> ${other?.count} rows, duplicates ${other?.duplicates}, ${same ? 'identical order' : '**DIFFERENT ORDER**'}`,
+        `walk ${name}: ${walked.count} rows -> ${other?.count} rows, duplicates ${other?.duplicates}${note}, ${same ? 'identical order' : '**DIFFERENT ORDER**'}`,
       );
     }
   }

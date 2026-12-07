@@ -31,9 +31,12 @@ async function main() {
       await model.collection.dropIndex(index);
       entry.dropped.push(index);
     }
-    for (const [key, options] of toCreate) {
+    const declared = model.schema.indexes();
+    for (const key of toCreate) {
+      const options =
+        declared.find(([fields]) => JSON.stringify(fields) === JSON.stringify(key))?.[1] ?? {};
       const started = performance.now();
-      const indexName = await model.collection.createIndex(key, options ?? {});
+      const indexName = await model.collection.createIndex(key, options);
       const ms = Math.round(performance.now() - started);
       const stats = await mongoose.connection.db.command({
         collStats: model.collection.collectionName,
