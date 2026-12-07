@@ -1,0 +1,440 @@
+{
+ "label": "pr3-after",
+ "scale": "10k",
+ "at": "2026-12-07T14:42:29.220Z",
+ "options": {
+  "iterations": 100,
+  "minIterations": 15,
+  "seconds": 8,
+  "explain": false
+ },
+ "manifest": {
+  "_id": "manifest",
+  "scale": "10k",
+  "mainUser": "64b000000000000000000001",
+  "probes": {
+   "m4": {
+    "conversationId": "734ab627-1065-4b8c-a125-4b2d3144a866",
+    "messages": 4
+   },
+   "m40": {
+    "conversationId": "894e9c2f-cda4-42eb-b423-d96d146603f4",
+    "messages": 40
+   },
+   "m200": {
+    "conversationId": "565477a1-e9f9-4984-bfd0-afb0e481a785",
+    "messages": 200
+   },
+   "m1000": {
+    "conversationId": "e4856305-51df-4dad-8958-750ef4865625",
+    "messages": 1000
+   }
+  },
+  "projects": [
+   "67f70a0000000000b2d05e14",
+   "67f85b8000000000b2d05e15",
+   "67f9ad0000000000b2d05e16",
+   "67fafe8000000000b2d05e17",
+   "67fc500000000000b2d05e18",
+   "67fda18000000000b2d05e19",
+   "67fef30000000000b2d05e1a",
+   "6800448000000000b2d05e1b"
+  ],
+  "tags": [
+   "work",
+   "personal",
+   "research",
+   "... 9 more"
+  ],
+  "agents": [
+   "agent_64193f4c3dca5f2a2e641",
+   "agent_dc2f1ae2f73df8942eb67",
+   "agent_169dc7d9d2f352cedc25b",
+   "... 17 more"
+  ],
+  "searchTerms": {
+   "common": "kubernetes",
+   "rare": "zephyrine"
+  },
+  "counts": {
+   "conversations": 11000,
+   "messages": 239826,
+   "mainConversations": 10000,
+   "mainMessages": 217593
+  },
+  "searchHits": {
+   "kubernetes": {
+    "convos": 220,
+    "messages": 1000
+   },
+   "zephyrine": {
+    "convos": 20,
+    "messages": 50
+   }
+  },
+  "indexBuildMs": {
+   "Conversation": 701,
+   "Message": 5744,
+   "File": 257,
+   "SharedLink": 106,
+   "ConversationTag": 75,
+   "ChatProject": 80,
+   "Agent": 158,
+   "User": 243,
+   "AgentTriggerDelivery": 304,
+   "AgentTriggerLaneSequence": 23
+  },
+  "insertSeconds": 7
+ },
+ "indexes": {
+  "conversations": [
+   "_id_",
+   "conversationId_1",
+   "user_1",
+   "... 27 more"
+  ],
+  "messages": [
+   "_id_",
+   "messageId_1",
+   "conversationId_1",
+   "... 15 more"
+  ],
+  "agenttriggerdeliveries": [
+   "_id_",
+   "user_1",
+   "tenantId_1",
+   "... 19 more"
+  ]
+ },
+ "results": [
+  {
+   "name": "list.tag",
+   "description": "bookmark filter, 1% tag",
+   "requests": 1,
+   "statuses": [
+    200
+   ],
+   "bodyBytes": 13498,
+   "hash": "ae50807880d63c02cde95bfcd1b4a8d32f19a6a1dafc66a948ef7329b8c06a86",
+   "roundTrips": 2,
+   "roundTripsBy": {
+    "find:conversations": 1,
+    "find:sharedlinks": 1
+   },
+   "ops": [
+    {
+     "op": "query",
+     "command": "find",
+     "collection": "conversations",
+     "keysExamined": 32,
+     "docsExamined": 32,
+     "nreturned": 26,
+     "millis": 0,
+     "planningMicros": 337,
+     "planSummary": "IXSCAN { user: 1, tags: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 10429,
+     "shape": {
+      "$and": [
+       {
+        "user": "64b000000000000000000001"
+       },
+       {
+        "$or": [
+         {
+          "isArchived": false
+         },
+         {
+          "isArchived": {
+           "$exists": false
+          }
+         }
+        ]
+       },
+       {
+        "tags": {
+         "$in": [
+          "research"
+         ]
+        },
+        "tags.0": {
+         "$exists": true
+        }
+       },
+       {
+        "$or": [
+         {
+          "isTemporary": false,
+          "expiredAt": null
+         },
+         {
+          "isTemporary": false,
+          "expiredAt": {
+           "$gt": "2026-12-07T14:42:08.594Z"
+          }
+         },
+         {
+          "isTemporary": null,
+          "expiredAt": null
+         }
+        ]
+       },
+       {
+        "subagentThread": {
+         "$exists": false
+        }
+       }
+      ]
+     },
+     "sort": {
+      "updatedAt": -1,
+      "_id": -1
+     }
+    },
+    {
+     "op": "query",
+     "command": "find",
+     "collection": "sharedlinks",
+     "keysExamined": 17,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 122,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 191,
+     "shape": {
+      "$or": [
+       {
+        "expiredAt": null
+       },
+       {
+        "expiredAt": {
+         "$gt": "2026-12-07T14:42:08.596Z"
+        }
+       }
+      ],
+      "user": "64b000000000000000000001",
+      "conversationId": {
+       "$in": [
+        "ddb3aaf6-17a7-40ab-9972-0372e981dffe",
+        "df0d9426-c7c2-47f9-8355-1f0cd24dbb9d",
+        "5b98c497-e12d-4e14-8e15-8a6fcc9e0a7f",
+        "... 22 more"
+       ]
+      }
+     },
+     "sort": null
+    }
+   ],
+   "serverOps": 2,
+   "keysExamined": 49,
+   "docsExamined": 33,
+   "nreturned": 27,
+   "serverMillis": 0,
+   "planningMicros": 459,
+   "latency": {
+    "n": 100,
+    "p50": 2.118827,
+    "p95": 3.185394,
+    "mean": 2.232763530000001
+   }
+  },
+  {
+   "name": "list.tagRare",
+   "description": "bookmark filter, 0.02% tag",
+   "requests": 1,
+   "statuses": [
+    200
+   ],
+   "bodyBytes": 595,
+   "hash": "53bf15dae577c3b060f4ccd5d708f7e432142393e61bcb12f93797a96b3efa27",
+   "roundTrips": 2,
+   "roundTripsBy": {
+    "find:conversations": 1,
+    "find:sharedlinks": 1
+   },
+   "ops": [
+    {
+     "op": "query",
+     "command": "find",
+     "collection": "conversations",
+     "keysExamined": 1,
+     "docsExamined": 1,
+     "nreturned": 1,
+     "millis": 0,
+     "planningMicros": 236,
+     "planSummary": "IXSCAN { user: 1, tags: 1, updatedAt: -1, _id: -1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 531,
+     "shape": {
+      "$and": [
+       {
+        "user": "64b000000000000000000001"
+       },
+       {
+        "$or": [
+         {
+          "isArchived": false
+         },
+         {
+          "isArchived": {
+           "$exists": false
+          }
+         }
+        ]
+       },
+       {
+        "tags": {
+         "$in": [
+          "music"
+         ]
+        },
+        "tags.0": {
+         "$exists": true
+        }
+       },
+       {
+        "$or": [
+         {
+          "isTemporary": false,
+          "expiredAt": null
+         },
+         {
+          "isTemporary": false,
+          "expiredAt": {
+           "$gt": "2026-12-07T14:42:08.833Z"
+          }
+         },
+         {
+          "isTemporary": null,
+          "expiredAt": null
+         }
+        ]
+       },
+       {
+        "subagentThread": {
+         "$exists": false
+        }
+       }
+      ]
+     },
+     "sort": {
+      "updatedAt": -1,
+      "_id": -1
+     }
+    },
+    {
+     "op": "query",
+     "command": "find",
+     "collection": "sharedlinks",
+     "keysExamined": 0,
+     "docsExamined": 0,
+     "nreturned": 0,
+     "millis": 0,
+     "planningMicros": 83,
+     "planSummary": "IXSCAN { user: 1, conversationId: 1 }",
+     "hasSortStage": false,
+     "fromPlanCache": true,
+     "responseLength": 109,
+     "shape": {
+      "$or": [
+       {
+        "expiredAt": null
+       },
+       {
+        "expiredAt": {
+         "$gt": "2026-12-07T14:42:08.834Z"
+        }
+       }
+      ],
+      "user": "64b000000000000000000001",
+      "conversationId": {
+       "$in": [
+        "9aa2cb0e-f1ef-4ae4-b5d8-3dea15422f3c"
+       ]
+      }
+     },
+     "sort": null
+    }
+   ],
+   "serverOps": 2,
+   "keysExamined": 1,
+   "docsExamined": 1,
+   "nreturned": 1,
+   "serverMillis": 0,
+   "planningMicros": 319,
+   "latency": {
+    "n": 100,
+    "p50": 1.514829,
+    "p95": 2.002172,
+    "mean": 1.5987488000000005
+   }
+  }
+ ],
+ "walk": {
+  "all": {
+   "pages": 336,
+   "count": 8381,
+   "duplicates": 0,
+   "hash": "db696df0c606e28b0a6ab80896b070289b7c774ff0cf00955311006cfbceb657"
+  },
+  "unassigned": {
+   "pages": 268,
+   "count": 6676,
+   "duplicates": 0,
+   "hash": "0f090d3abe52d94d31701e32df762232d5956d24c4017ff6a351b4dbcb78cc5a"
+  },
+  "archived": {
+   "pages": 59,
+   "count": 1456,
+   "duplicates": 0,
+   "hash": "96c88cbba6919c8e82775e7178b71702649b86022bb597cd4010f0e4be7614ea"
+  },
+  "title": {
+   "pages": 336,
+   "count": 8381,
+   "duplicates": 0,
+   "hash": "752aa4bbbfbf665a48e364d080f6514122f6470e06d6245e145cae69df4a2b7d"
+  },
+  "titleDesc": {
+   "pages": 336,
+   "count": 8381,
+   "duplicates": 0,
+   "hash": "188aa268f320c709fd21b948342bd9b61e497b81870d080541be22af221e693c"
+  },
+  "created": {
+   "pages": 336,
+   "count": 8381,
+   "duplicates": 0,
+   "hash": "e76ca3f8f0e23b8b274bc1368879575ce0ebbf1e97bd0b17924d102dea371cd5"
+  },
+  "pinned": {
+   "pages": 1,
+   "count": 28,
+   "duplicates": 0,
+   "hash": "f227178de3e478419a280cff760f5277d4be2b6ecb9480bc340c590845698f0d"
+  },
+  "tag": {
+   "pages": 4,
+   "count": 96,
+   "duplicates": 0,
+   "hash": "8ebcbf5c86bf4607ec50868b8338d7c67bb4ce052b6573d50713e2636e10d375"
+  },
+  "project": {
+   "pages": 29,
+   "count": 705,
+   "duplicates": 0,
+   "hash": "bf12c47575dc2e1cfee826240d9888b5b799b7452f8d14fc3c500d373fd46db6"
+  },
+  "search": {
+   "pages": 11,
+   "count": 261,
+   "duplicates": 0,
+   "hash": "465f7e492fd914b655bf34c1fa2bfc2433a42991750c37d3974d0c82878f8759"
+  }
+ }
+}
