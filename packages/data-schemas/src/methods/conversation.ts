@@ -4185,8 +4185,28 @@ export function createConversationMethods(
           identities: { conversationId: string; tenantId: string | null }[],
           filter: Record<string, unknown>,
         ) => {
+          /* One `$in` per tenant rather than an `$or` of every row: a hundred-branch `$or`
+             is planned branch by branch on each call and never cached. Same rows match. */
+          const byTenant = new Map<string | null, string[]>();
+          for (const { conversationId, tenantId } of identities) {
+            const ids = byTenant.get(tenantId);
+            if (ids) {
+              ids.push(conversationId);
+            } else {
+              byTenant.set(tenantId, [conversationId]);
+            }
+          }
+          const scopes = [...byTenant].map(([tenantId, ids]) => ({
+            tenantId,
+            conversationId: { $in: ids },
+          }));
           const pipeline = [
-            { $match: { user, $and: [{ $or: identities }, filter] } },
+            {
+              $match: {
+                user,
+                $and: [scopes.length === 1 ? scopes[0] : { $or: scopes }, filter],
+              },
+            },
             { $group: { _id: { conversationId: '$conversationId', tenantId: '$tenantId' } } },
           ];
           const rows = await model.aggregate<{
