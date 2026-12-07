@@ -212,7 +212,7 @@ new partial and sparse indexes are written only by the rows they cover.
 | 5: shared-only reads the owner's links once and pages the named chats | `7cf3f0c467` | round trips 29 -> 3, p95 -> 9 ms | medium: restructures the facet path (tenant matching kept per link); a user with hundreds of thousands of links would send a large `$in` | none | none | yes |
 | 8: whole histories and link sets in one batch | `02d24b6252` | chats over 101 messages 3 -> 2 round trips | low | none | none | yes |
 | P2: partial `{batchMembersSettledAt, settledAt, _id}` over batch roots | `eba6c5eb7f` | batch-receipt pass 10,526 -> 0 docs/min | low | autoIndex / `ensureAgentTriggerDeliveryIndexes` | 43 ms / 12 KB | partial with `$exists: true`: supported |
-| P1: sparse `{capabilityStatus, updatedAt, _id}` | `6e6e726053` | staging backfill 11,111 -> 0 docs/min | low | as P2 | 66 ms / 644 KB | sparse: supported |
+| P1: `{capabilityStatus, updatedAt, _id}`, partial on `capabilityStatus` existing (the study first made it sparse, but a sparse compound index holds every row with `updatedAt` or `_id`; corrected in PR #19737) | `6e6e726053` | staging backfill 11,111 -> 0 docs/min | low | as P2 | 57 ms / 140 KB (sparse version: 644 KB, whole collection) | partial with `$exists: true`: supported |
 | 9 (not committed): `$or` partial index on file-bearing messages | RESULTS row 9 | has-files 5,869 -> 567 | MongoDB-only: DocumentDB rejects `$or` partial filters (the build fails and is logged; queries fall back) | as 2 | 13.6 s / 444 KB | no |
 
 ## Equivalence evidence
@@ -262,7 +262,7 @@ new partial and sparse indexes are written only by the rows they cover.
 
 1. **Cursor range bounds + unassigned null filter** (commits 1, 1b, 6): query-only, no index,
    no migration. Every scrolled page in every list stops rescanning the user's history.
-2. **Trigger maintenance indexes** (P1, P2): two small partial/sparse indexes, DocumentDB
+2. **Trigger maintenance indexes** (P1, P2): two small partial indexes, DocumentDB
    safe, idle poller cost 21,648 -> 11 documents examined per minute at 100k.
 3. **Bookmark tag index** (2): one partial index plus one predicate; the rare-tag filter went
    from 1.1 s to 3 ms.

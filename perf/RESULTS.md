@@ -43,3 +43,7 @@ See the baseline tables in `REPORT.md`.
 - Stop rule: the remaining paths are at their floor (rows returned plus one) or bounded by
   something outside these collections (Meili's hit cap, the history route returning every
   message); see "Where 100x was not reached" in `REPORT.md`.
+
+## Follow-up corrections
+
+- P1 (2026-12-07, PR #19737): the sparse `{capabilityStatus, updatedAt, _id}` index held all 25,000 deliveries at 100k (644 KB), because a sparse compound index includes every document that has any of its keys and every delivery has `updatedAt` and `_id`. The PR makes it partial on `capabilityStatus` existing: 4,891 entries, 140 KB, 57 ms build, the staging backfill still reads 0 documents, and plain deliveries no longer write to it (capability-row updates p50 0.202 to 0.205 ms against 0.196 to 0.198 ms without the index). Found by the local cross-family review.
