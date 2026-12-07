@@ -1,0 +1,580 @@
+diff --git a/client/src/components/Balance/Credits.tsx b/client/src/components/Balance/Credits.tsx
+index c6797f6f03..381df31afa 100644
+--- a/client/src/components/Balance/Credits.tsx
++++ b/client/src/components/Balance/Credits.tsx
+@@ -1,39 +1,74 @@
+ import { useRef, useState } from 'react';
+ import { useSetAtom } from 'jotai';
+-import { CircleGauge } from 'lucide-react';
++import { ChevronRight, CircleGauge } from 'lucide-react';
+ import { useQueryClient } from '@tanstack/react-query';
+ import { QueryKeys, SettingsTabValues } from 'librechat-data-provider';
+ import {
+   Button,
+-  Popover,
+-  PopoverContent,
+-  PopoverPortal,
+-  PopoverTrigger,
+-  TooltipAnchor,
++  Progress,
++  Skeleton,
++  HoverCard,
++  HoverCardPortal,
++  HoverCardContent,
++  HoverCardTrigger,
+ } from '@librechat/client';
++import type { BalanceState } from '~/hooks/useBalanceSummary';
++import type { BalanceTone, CurrencyConfig } from '~/utils';
+ import useDirection, { inlineSide } from '~/hooks/Nav/useDirection';
++import SidebarIcon from '~/components/UnifiedSidebar/icons/Icon';
+ import { openSettingsAtom } from '~/components/Nav/Settings';
+ import useBalanceSummary from '~/hooks/useBalanceSummary';
++import { formatBalanceAmount } from '~/utils/balance';
+ import { useAuthContext } from '~/hooks/AuthContext';
+ import useLocalize from '~/hooks/useLocalize';
+-import Summary from './Summary';
++import { protoOption } from './proto';
++import Meter from './Meter';
++import cn from '~/utils/cn';
+ 
+-/** Account-wide credits live beside the avatar, independently of conversation context. */
+-export default function Credits({ mobile = false }: { mobile?: boolean }) {
++const VALUE_TONE: Record<BalanceTone, string> = {
++  normal: 'text-text-secondary',
++  warning: 'text-text-warning',
++  danger: 'text-text-destructive',
++};
++
++const BAR_VARIANT = { normal: 'default', warning: 'warning', danger: 'error' } as const;
++
++/** The short form of the hover card's figure, sized for the end of a nav row. */
++function compactValue(state: BalanceState, currency?: CurrencyConfig): string | null {
++  if (state.status !== 'success') {
++    return null;
++  }
++  const { display, credits, usedPercent } = state.summary;
++  if (display === 'percent') {
++    return usedPercent == null ? null : `${100 - usedPercent}%`;
++  }
++  if (display === 'credits') {
++    return new Intl.NumberFormat(undefined, { notation: 'compact' }).format(credits);
++  }
++  return formatBalanceAmount(credits, display, currency);
++}
++
++/** Account usage in the rail: a nav row whose details open in a hover card on hover,
++ *  focus or tap. No tooltip; the card is the label's long form. */
++export default function Credits({
++  mobile = false,
++  labels = false,
++}: {
++  mobile?: boolean;
++  labels?: boolean;
++}) {
+   const localize = useLocalize();
++  const option = protoOption();
+   const side = inlineSide(useDirection(), 'end');
+   const { isAuthenticated } = useAuthContext();
+   const queryClient = useQueryClient();
+   const { enabled, state, currency } = useBalanceSummary();
+-  const [open, setOpen] = useState(false);
++  const [hovered, setHovered] = useState(false);
++  const [pinned, setPinned] = useState(false);
+   const triggerRef = useRef<HTMLButtonElement>(null);
+-  const openingSettings = useRef(false);
+   const openSettings = useSetAtom(openSettingsAtom);
+-  const onOpenChange = (nextOpen: boolean) => {
+-    setOpen(nextOpen);
+-    if (!nextOpen) {
+-      return;
+-    }
++
++  const refetch = () =>
+     void queryClient.refetchQueries(
+       {
+         queryKey: [QueryKeys.balance],
+@@ -43,61 +78,112 @@ export default function Credits({ mobile = false }: { mobile?: boolean }) {
+       },
+       { cancelRefetch: false },
+     );
++  const close = () => {
++    setHovered(false);
++    setPinned(false);
+   };
++
+   if (!enabled || !isAuthenticated || state.status === 'empty') {
+     return null;
+   }
+ 
+-  const label = localize('com_ui_account_usage');
++  const label = localize('com_ui_usage');
++  const tone = state.status === 'success' ? state.summary.tone : 'normal';
++  const used = state.status === 'success' ? state.summary.usedPercent : null;
++  const value = compactValue(state, currency);
++  const loading = state.status === 'loading';
++  /** Near the limit, the collapsed and mobile icons carry a dot so the state reads without labels. */
++  const dot = tone !== 'normal' && (!labels || option === 'a');
++
+   return (
+-    <Popover open={open} onOpenChange={onOpenChange}>
+-      <TooltipAnchor
+-        side={side}
+-        description={label}
+-        render={
+-          <PopoverTrigger asChild>
+-            <Button
+-              ref={triggerRef}
+-              variant="nav"
+-              size="icon"
+-              className="size-9"
+-              aria-label={label}
+-              data-testid="account-usage-button"
+-            >
+-              <CircleGauge className="size-5" aria-hidden="true" />
+-            </Button>
+-          </PopoverTrigger>
++    <HoverCard
++      open={hovered || pinned}
++      openDelay={150}
++      closeDelay={100}
++      onOpenChange={(next) => {
++        setHovered(next);
++        if (next) {
++          refetch();
+         }
+-      />
+-      <PopoverPortal>
+-        <PopoverContent
++      }}
++    >
++      <HoverCardTrigger asChild>
++        <Button
++          ref={triggerRef}
++          variant="nav"
++          size={labels ? 'nav-row' : 'icon'}
++          className={cn('relative', labels ? 'w-full shrink-0' : 'size-9 shrink-0')}
++          aria-label={value != null ? `${label}, ${value}` : label}
++          aria-expanded={hovered || pinned}
++          data-testid="account-usage-button"
++          onClick={() => setPinned((current) => !current)}
++        >
++          {option === 'a' && labels && tone !== 'normal' ? (
++            <span className={VALUE_TONE[tone]}>
++              <SidebarIcon icon={CircleGauge} className="h-5 w-5 shrink-0" />
++            </span>
++          ) : (
++            <SidebarIcon icon={CircleGauge} className="h-5 w-5 shrink-0" />
++          )}
++          {dot && (
++            <span
++              aria-hidden="true"
++              className={cn(
++                'ring-surface-sidebar absolute end-1.5 top-1.5 size-2 rounded-full ring-2',
++                tone === 'danger' ? 'bg-status-error' : 'bg-status-warning',
++                labels && 'start-[1.375rem] end-auto',
++              )}
++            />
++          )}
++          {!mobile && (
++            <span
++              data-sidebar-navigation-label=""
++              aria-hidden={!labels}
++              className="flex items-center justify-between gap-2 pe-2"
++              style={{ width: 'calc(100% - 2.5rem)' }}
++            >
++              <span>{label}</span>
++              {option === 'b' && loading && <Skeleton className="h-3 w-7" />}
++              {option === 'b' && value != null && (
++                <span className={cn('text-xs tabular-nums', VALUE_TONE[tone])}>{value}</span>
++              )}
++            </span>
++          )}
++          {!mobile && option === 'c' && labels && (used != null || loading) && (
++            <span
++              aria-hidden="true"
++              className="absolute start-10 end-3 bottom-1"
++              data-testid="usage-row-meter"
++            >
++              {loading ? (
++                <Skeleton className="h-0.5 w-full rounded-full" />
++              ) : (
++                <Progress value={used ?? 0} variant={BAR_VARIANT[tone]} className="h-0.5" />
++              )}
++            </span>
++          )}
++        </Button>
++      </HoverCardTrigger>
++      <HoverCardPortal>
++        <HoverCardContent
+           side={mobile ? 'bottom' : side}
+           align="end"
+           sideOffset={8}
+           collisionPadding={8}
+           aria-label={label}
+-          className="w-80 max-w-[calc(100vw-1rem)]"
+-          onCloseAutoFocus={(event) => {
+-            if (openingSettings.current) {
+-              event.preventDefault();
+-              openingSettings.current = false;
+-            }
+-          }}
++          className="w-72"
++          onEscapeKeyDown={close}
++          onPointerDownOutside={close}
+         >
+-          <div className="border-border-light border-b px-4 py-3">
+-            <p className="text-text-secondary text-sm">{label}</p>
+-          </div>
+-          <div className="p-4">
+-            <Summary state={state} currency={currency} compact />
+-          </div>
+-          <div className="border-border-light border-t p-2">
++          <p className="text-text-primary text-sm font-medium">{label}</p>
++          <Meter state={state} currency={currency} className="pt-2" />
++          <div className="border-border-light -mx-4 mt-4 -mb-4 border-t p-1.5">
+             <Button
+               variant="ghost"
+               size="sm"
+-              className="w-full justify-start"
++              className="w-full justify-between"
+               onClick={() => {
+-                openingSettings.current = true;
+-                setOpen(false);
++                close();
+                 openSettings({
+                   tab: SettingsTabValues.ACCOUNT,
+                   section: 'billing',
+@@ -106,10 +192,11 @@ export default function Credits({ mobile = false }: { mobile?: boolean }) {
+               }}
+             >
+               {localize('com_ui_manage_usage')}
++              <ChevronRight className="size-4 rtl:-scale-x-100" aria-hidden="true" />
+             </Button>
+           </div>
+-        </PopoverContent>
+-      </PopoverPortal>
+-    </Popover>
++        </HoverCardContent>
++      </HoverCardPortal>
++    </HoverCard>
+   );
+ }
+diff --git a/client/src/components/Balance/Meter.tsx b/client/src/components/Balance/Meter.tsx
+new file mode 100644
+index 0000000000..be272cc91a
+--- /dev/null
++++ b/client/src/components/Balance/Meter.tsx
+@@ -0,0 +1,111 @@
++import { Progress, Skeleton } from '@librechat/client';
++import type { BalanceSummary, BalanceTone, CurrencyConfig } from '~/utils';
++import type { BalanceState } from '~/hooks/useBalanceSummary';
++import { formatBalanceAmount } from '~/utils/balance';
++import useLocalize from '~/hooks/useLocalize';
++import { useRefillText } from './Summary';
++import cn from '~/utils/cn';
++
++export const TONE_TEXT: Record<BalanceTone, string> = {
++  normal: 'text-text-primary',
++  warning: 'text-text-warning',
++  danger: 'text-text-destructive',
++};
++
++const TONE_VARIANT = {
++  normal: 'default',
++  warning: 'warning',
++  danger: 'error',
++} as const;
++
++/** The one figure that matters: what is left, in the unit the deployment chose. */
++export function useFigure(summary: BalanceSummary, currency?: CurrencyConfig) {
++  const localize = useLocalize();
++  const { display, credits, usedPercent } = summary;
++  if (display === 'percent') {
++    return usedPercent == null
++      ? null
++      : { value: `${100 - usedPercent}%`, unit: localize('com_ui_usage_left') };
++  }
++  return {
++    value: formatBalanceAmount(credits, display, currency),
++    unit: localize(display === 'credits' ? 'com_ui_usage_credits_left' : 'com_ui_usage_left'),
++  };
++}
++
++function Reading({ summary, currency }: { summary: BalanceSummary; currency?: CurrencyConfig }) {
++  const localize = useLocalize();
++  const figure = useFigure(summary, currency);
++  const refill = useRefillText(summary, currency);
++  const { tone, usedPercent } = summary;
++  return (
++    <>
++      {figure == null ? (
++        <p className="text-text-secondary text-sm">
++          {localize('com_ui_balance_usage_unavailable')}
++        </p>
++      ) : (
++        <p className="flex items-baseline gap-1.5" data-testid="balance-value">
++          <span className={cn('text-2xl font-semibold tabular-nums', TONE_TEXT[tone])}>
++            {figure.value}
++          </span>
++          <span className="text-text-secondary text-sm">{figure.unit}</span>
++        </p>
++      )}
++      {usedPercent != null && (
++        <Progress
++          value={usedPercent}
++          aria-label={localize('com_ui_balance_used_label')}
++          variant={TONE_VARIANT[tone]}
++          className="h-1.5"
++        />
++      )}
++      <p
++        className={cn(
++          'text-xs',
++          tone === 'danger' ? 'text-text-destructive' : 'text-text-secondary',
++        )}
++        data-testid="balance-refill"
++      >
++        {tone === 'danger' ? `${localize('com_ui_balance_empty')} · ${refill}` : refill}
++      </p>
++    </>
++  );
++}
++
++/** Figure, bar, and one line on when it refills; nothing else competes with the figure. */
++export default function Meter({
++  state,
++  currency,
++  className,
++}: {
++  state: BalanceState;
++  currency?: CurrencyConfig;
++  className?: string;
++}) {
++  const localize = useLocalize();
++  if (state.status === 'empty') {
++    return null;
++  }
++  return (
++    <div
++      className={cn('flex flex-col gap-2.5', className)}
++      aria-busy={state.status === 'loading'}
++      data-testid="balance-summary"
++    >
++      {state.status === 'loading' && (
++        <>
++          <Skeleton className="h-8 w-24" />
++          <Skeleton className="h-1.5 w-full rounded-full" />
++          <Skeleton className="h-3 w-32" />
++        </>
++      )}
++      {state.status === 'error' && (
++        <p className="text-text-destructive text-sm" role="alert">
++          {localize('com_ui_balance_error')}
++        </p>
++      )}
++      {state.status === 'success' && <Reading summary={state.summary} currency={currency} />}
++    </div>
++  );
++}
+diff --git a/client/src/components/Balance/Summary.tsx b/client/src/components/Balance/Summary.tsx
+index c4ae0559f0..68e43aa781 100644
+--- a/client/src/components/Balance/Summary.tsx
++++ b/client/src/components/Balance/Summary.tsx
+@@ -33,7 +33,7 @@ interface SummaryProps {
+   compact?: boolean;
+ }
+ 
+-function useRefillText(summary: BalanceSummary, currency?: CurrencyConfig): string {
++export function useRefillText(summary: BalanceSummary, currency?: CurrencyConfig): string {
+   const localize = useLocalize();
+   const { i18n } = useTranslation();
+   /** Re-render once a minute so "in 5 minutes" counts down while the view stays open */
+diff --git a/client/src/components/Balance/proto.ts b/client/src/components/Balance/proto.ts
+new file mode 100644
+index 0000000000..5e738f073e
+--- /dev/null
++++ b/client/src/components/Balance/proto.ts
+@@ -0,0 +1,69 @@
++/**
++ * THROWAWAY PROTOTYPE for the sidebar usage mockups (evidence/sidebar-usage-design).
++ * Never ship this file. `?usageMock=<state>&usageOption=<a|b|c>` pins a fake reading.
++ */
++import type { BalanceDisplay, TBalanceResponse } from 'librechat-data-provider';
++import type { BalanceView } from '~/hooks/useBalanceSummary';
++import { summarizeBalance } from '~/utils';
++
++export type ProtoOption = 'a' | 'b' | 'c';
++type MockState = 'normal' | 'near' | 'empty' | 'loading' | 'unknown' | 'off' | 'credits';
++
++function read(key: string): string | null {
++  if (typeof window === 'undefined') {
++    return null;
++  }
++  const value = new URLSearchParams(window.location.search).get(key);
++  if (value != null) {
++    window.sessionStorage.setItem(key, value);
++    return value;
++  }
++  return window.sessionStorage.getItem(key);
++}
++
++export function protoOption(): ProtoOption {
++  const value = read('usageOption');
++  return value === 'a' || value === 'c' ? value : 'b';
++}
++
++const DAY = 86_400_000;
++
++function balance(credits: number, allotment?: number): TBalanceResponse {
++  return {
++    tokenCredits: credits,
++    allotment,
++    allottedAt: new Date(Date.now() - 4 * DAY).toISOString(),
++    autoRefillEnabled: allotment != null,
++    refillAmount: allotment,
++    refillMode: 'reset',
++    refillIntervalUnit: 'days',
++    refillIntervalValue: 7,
++    lastRefill: new Date(Date.now() - 4 * DAY).toISOString(),
++  };
++}
++
++export function protoBalance(): BalanceView | null {
++  const state = read('usageMock') as MockState | null;
++  if (state == null) {
++    return null;
++  }
++  if (state === 'off') {
++    return { enabled: false, state: { status: 'loading' } };
++  }
++  if (state === 'loading') {
++    return { enabled: true, state: { status: 'loading' } };
++  }
++  const display: BalanceDisplay = state === 'credits' ? 'credits' : 'percent';
++  const data = {
++    normal: balance(720_000, 1_000_000),
++    credits: balance(12_400, 20_000),
++    near: balance(60_000, 1_000_000),
++    empty: balance(0, 1_000_000),
++    unknown: { tokenCredits: 4_200, autoRefillEnabled: false },
++  }[state];
++  return {
++    enabled: true,
++    state: { status: 'success', summary: summarizeBalance(data, { display }) },
++    balance: data,
++  };
++}
+diff --git a/client/src/components/Nav/Settings/BillingControls.tsx b/client/src/components/Nav/Settings/BillingControls.tsx
+index 2a6240eb5f..f0eee8fb2f 100644
+--- a/client/src/components/Nav/Settings/BillingControls.tsx
++++ b/client/src/components/Nav/Settings/BillingControls.tsx
+@@ -1,13 +1,23 @@
+-import { Skeleton } from '@librechat/client';
++import { Skeleton, InfoHoverCard, ESide } from '@librechat/client';
+ import AutoRefillSettings from '../SettingsTabs/Balance/AutoRefillSettings';
+ import useBalanceSummary from '~/hooks/useBalanceSummary';
+ import { formatBalanceAmount } from '~/utils';
+-import Balance from '~/components/Balance';
++import Meter from '~/components/Balance/Meter';
+ import { useLocalize } from '~/hooks';
+ 
+ /** The same reading the context gauge shows, so both surfaces agree. */
+ export function TokenCredits() {
+-  return <Balance />;
++  const localize = useLocalize();
++  const { enabled, state, currency } = useBalanceSummary();
++  if (!enabled) {
++    return null;
++  }
++  return (
++    <div className="flex items-start gap-3">
++      <Meter state={state} currency={currency} className="min-w-0 flex-1" />
++      <InfoHoverCard side={ESide.Top} icon="info" text={localize('com_ui_usage_explainer')} />
++    </div>
++  );
+ }
+ 
+ export function AutoRefill() {
+diff --git a/client/src/components/Nav/Settings/context.tsx b/client/src/components/Nav/Settings/context.tsx
+index df96757ba0..6422a09f09 100644
+--- a/client/src/components/Nav/Settings/context.tsx
++++ b/client/src/components/Nav/Settings/context.tsx
+@@ -1,3 +1,4 @@
++import { protoBalance } from '~/components/Balance/proto';
+ import { useEffect, useMemo } from 'react';
+ import { useRecoilValue } from 'recoil';
+ import { useAtomValue, useSetAtom } from 'jotai';
+@@ -50,7 +51,8 @@ export function useSettingsContext(): SettingsContextValue {
+     permission: Permissions.USE,
+   });
+ 
+-  const balanceEnabled = startupConfig?.balance?.enabled === true;
++  const balanceEnabled =
++    startupConfig?.balance?.enabled === true || protoBalance()?.enabled === true;
+   const langfuseConnectionAccess = startupConfig?.langfuseConnectionAccess === true;
+   const langfusePromptSyncAccess = startupConfig?.langfusePromptSyncAccess === true;
+   const adminPanelURL = startupConfig?.adminPanelURL ?? '';
+diff --git a/client/src/components/UnifiedSidebar/ExpandedPanel.tsx b/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
+index 127a914d02..ec6fd76573 100644
+--- a/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
++++ b/client/src/components/UnifiedSidebar/ExpandedPanel.tsx
+@@ -306,7 +306,7 @@ function ExpandedPanel({
+           list rather than inside a shared `mt-auto` wrapper: mounting or unmounting Credits
+           then shrinks only the scroll region's bottom without displacing AccountSettings. */}
+       <div className="shrink-0 empty:hidden">
+-        <Credits />
++        <Credits labels={showLabels} />
+       </div>
+       <div className="shrink-0">
+         <Suspense
+diff --git a/client/src/components/UnifiedSidebar/navigation.css b/client/src/components/UnifiedSidebar/navigation.css
+index 4fec1e1f14..19131aca9e 100644
+--- a/client/src/components/UnifiedSidebar/navigation.css
++++ b/client/src/components/UnifiedSidebar/navigation.css
+@@ -27,7 +27,8 @@
+ [data-sidebar-labels] [data-testid='new-chat-button'],
+ [data-sidebar-labels] [data-testid='nav-agents-marketplace-button'],
+ [data-sidebar-labels] [data-testid='open-sidebar-button'],
+-[data-sidebar-labels] [data-testid='close-sidebar-button'] {
++[data-sidebar-labels] [data-testid='close-sidebar-button'],
++[data-sidebar-labels] [data-testid='account-usage-button'] {
+   position: relative;
+   justify-content: flex-start;
+   padding-inline: 0.4375rem;
+diff --git a/client/src/hooks/useBalanceSummary.ts b/client/src/hooks/useBalanceSummary.ts
+index 4f8d67891a..fdf67e0905 100644
+--- a/client/src/hooks/useBalanceSummary.ts
++++ b/client/src/hooks/useBalanceSummary.ts
+@@ -5,6 +5,7 @@ import { useGetStartupConfig, useGetUserBalance } from '~/data-provider';
+ import { useAuthContext } from '~/hooks/AuthContext';
+ import useBalanceDisplay from './useBalanceDisplay';
+ import { summarizeBalance } from '~/utils';
++import { protoBalance } from '~/components/Balance/proto';
+ 
+ export type BalanceState =
+   | { status: 'loading' }
+@@ -52,6 +53,10 @@ export default function useBalanceSummary(): BalanceView {
+     return query.isSuccess ? { status: 'empty' } : { status: 'loading' };
+   }, [data, isError, query.isSuccess, display, startBalance]);
+ 
++  const mock = protoBalance();
++  if (mock != null) {
++    return mock;
++  }
+   return {
+     enabled,
+     state,
+diff --git a/client/src/locales/en/translation.json b/client/src/locales/en/translation.json
+index fb7a534d52..46d4dcee0f 100644
+--- a/client/src/locales/en/translation.json
++++ b/client/src/locales/en/translation.json
+@@ -4107,6 +4107,9 @@
+   "com_ui_upload_success": "Successfully uploaded file",
+   "com_ui_upload_type": "Select Upload Type",
+   "com_ui_usage": "Usage",
++  "com_ui_usage_left": "left",
++  "com_ui_usage_credits_left": "credits left",
++  "com_ui_usage_explainer": "Each message spends credits based on the model and how long the conversation is. Your allowance resets on a schedule set by your admin.",
+   "com_ui_use_2fa_code": "Use 2FA Code Instead",
+   "com_ui_use_backup_code": "Use Backup Code Instead",
+   "com_ui_use_memory": "Use memory",
