@@ -26,6 +26,21 @@ const IGNORED_COMMANDS = new Set(['hello', 'isMaster', 'ping', 'endSessions', 'b
 
 const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
+/** Long id lists (a search's `$in`) are summarized so result files stay reviewable. */
+function trim(value) {
+  if (Array.isArray(value)) {
+    const ids = value.length > 8 && value.every((item) => typeof item !== 'object');
+    if (ids || value.length > 64) {
+      return [...value.slice(0, 3).map(trim), `... ${value.length - 3} more`];
+    }
+    return value.map(trim);
+  }
+  if (value && typeof value === 'object' && value.constructor === Object) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, trim(item)]));
+  }
+  return value;
+}
+
 function qs(params) {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -439,7 +454,7 @@ async function main() {
     fs.writeFileSync(
       file,
       JSON.stringify(
-        {
+        trim({
           label,
           scale,
           at: new Date().toISOString(),
@@ -448,7 +463,7 @@ async function main() {
           indexes,
           results,
           walk: walked,
-        },
+        }),
         null,
         1,
       ),

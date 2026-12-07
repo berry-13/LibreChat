@@ -317,7 +317,12 @@ async function seed({ scale, noiseShare }) {
       [0.95, () => rand.next() * 30 * DAY],
       [1, () => rand.next() * 180 * DAY],
     ]);
-    let updatedAt = new Date(Math.min(T0, createdAt.getTime() + span));
+    /* A chat still active at the clock had its last turn somewhere before it, not on it:
+       clamping to the clock would stamp every active chat with one instant. */
+    let updatedAt =
+      createdAt.getTime() + span <= T0
+        ? new Date(createdAt.getTime() + span)
+        : new Date(createdAt.getTime() + rand.next() * (T0 - createdAt.getTime()));
     /* Imports and bulk moves stamp many rows with one instant; the cursor must survive ties. */
     if (main && usedUpdatedAt.length > 10 && rand.chance(0.01)) {
       const tie = usedUpdatedAt[rand.int(0, usedUpdatedAt.length - 1)];
@@ -360,7 +365,8 @@ async function seed({ scale, noiseShare }) {
     if (isArchived) {
       convo.isArchived = true;
       if (rand.chance(0.97)) {
-        convo.archivedAt = new Date(Math.min(T0, updatedAt.getTime() + rand.next() * 60 * DAY));
+        const archiveWindow = Math.min(60 * DAY, T0 - updatedAt.getTime());
+        convo.archivedAt = new Date(updatedAt.getTime() + rand.next() * archiveWindow);
       }
     } else if (!rand.chance(0.05)) {
       convo.isArchived = false;
