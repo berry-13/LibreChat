@@ -1,396 +1,454 @@
-# Marketplace v2: one listing model for agents, tools, MCP servers, skills and prompts
+# Marketplace v2: one listing model for agents, MCP servers, skills and prompts
 
-Status: design, phase 1. Nothing here is built. Base: `origin/dev` at `8930bb43fa`.
+Status: design v2, phase 1. Nothing here is built. Base: `origin/dev` at `6f87ba2f45`.
+v2 applies the two reviews triaged in [`TRIAGE.md`](./TRIAGE.md); entry numbers in brackets, such as
+[T1], point there.
 
-## 0. Goal and non-goals
+## 0. Goal, principles and non-goals
 
-One marketplace where a user can publish, discover, install and share agents (as today), tool
-actions, MCP servers, skills and prompts, through one `Listing` type that a new kind can join by
-adding a payload schema and an installer, not a new collection or page.
+One marketplace where a user can publish, discover and install agents, MCP servers, skills and
+prompts through one `Listing` type. A new kind joins by adding a payload schema, a projector, an
+installer and a card renderer, not a new collection or page.
 
-Non-goals for v2: paid listings, ratings with free-text reviews, cross-deployment federation (a
-public registry shared between LibreChat installs), and executing anything at publish time.
+Principles that v1 lacked and the reviews forced:
+
+1. **What runs is what was approved.** No install points at an author's live resource. An install
+   is built from an approved, immutable `ListingVersion` [T1].
+2. **The marketplace never writes ACL rows on a resource a user owns** [T4]. It writes ACL rows only
+   on resources it owns: the `Listing` itself and the materialized MCP server of §4.
+3. **No author credential reaches an installer**, through payloads, actions or agent-scoped MCP
+   access [T2, T3].
+4. **Every new query and index works on DocumentDB 5.0** and leads with `tenantId` [T9, T10].
+
+Non-goals for v2.0: paid listings, ratings and reviews, cross-tenant or cross-deployment registry,
+executing anything at publish time, a standalone `action` kind [T27], live "reference" installs of
+user-authored resources, version pinning, trending or decayed scores, listing favorites, report
+auto-hide, an external search backend, and mirroring the v1 agent marketplace.
 
 ## 1. What exists today (read on `origin/dev`)
 
 | Area | Where | What matters for v2 |
 |---|---|---|
-| Agent marketplace list | `api/server/controllers/agents/v1.js` `getListAgentsHandler` (l.1208), `packages/api/src/agents/marketplace.ts` | The "marketplace" is the agent list filtered by ACL: `findAccessibleResources` plus `findPubliclyAccessibleResources(AGENT)`. Filters `category`, `promoted`, `search` (escaped regex on name/description), `mine`. |
-| Ordering and cursors | `packages/data-schemas/src/methods/agent.ts` (l.154-560) | Versioned cursors per sort (`newest`, `oldest`, `popular`, `author`, legacy `recent`), 409 `cursor_ordering_mismatch`, popular catch-up window. Indexes `{tenantId, createdAt, _id}`, `{tenantId, favoriteCount, _id}`. |
-| Categories, promoted | `schema/agentCategory.ts`, `getAgentCategories` (v1.js l.1718), `agent.is_promoted` | Categories are per tenant (`{value, tenantId}` unique). Promoted is a boolean on the agent, set by admins. |
-| MARKETPLACE permission | `packages/data-provider/src/permissions.ts` (`PermissionTypes.MARKETPLACE`, only `USE`), `packages/api/src/app/permissions.ts` l.634, `interface.marketplace.{use,retryDelaysMs}` in `config.ts` l.4398 | Gates the page only; visibility is all ACL. |
-| Client | `client/src/components/Agents/*` (`Marketplace.tsx`, `VirtualizedAgentGrid.tsx`, `CategoryTabs.tsx`, `SortDropdown.tsx`, `AgentDetailContent.tsx`, `MarketplaceAdminSettings.tsx`), routes `workspace/marketplace[/:category]` in `client/src/routes/index.tsx` | Workspace page, virtualized grid, detail sheet, admin settings dialog. |
-| Agent tool catalog | `client/src/components/SidePanel/Agents/Tools/MarketplaceCatalog.tsx`, `items/types.ts` (`AgentItemKind = builtin, tool, mcp, skill, action`) | An in-builder picker, not a sharing surface. Its kind vocabulary is a useful precedent. |
-| ACL | `schema/aclEntry.ts`, `packages/api/src/acl/accessControlService.ts`, `ResourceType` and `PermissionBits` (VIEW 1, EDIT 2, DELETE 4, SHARE 8, VIEW_INSIGHTS 16) in `data-provider/src/accessPermissions.ts`, `AccessRoleIds` (`<type>_viewer/editor/owner`) | Principals USER, GROUP, ROLE, PUBLIC; tenant-scoped; public branch has its own index. Sharing UI: `client/src/components/Sharing/GenericGrantAccessDialog.tsx`, `PeoplePicker/`, `PublicSharingToggle.tsx`. |
-| Admin capabilities | `packages/data-schemas/src/admin/capabilities.ts` (`manage:agents`, `manage:mcpservers`, `manage:skills`, `manage:prompts`), `systemGrant` | Where a `manage:marketplace` capability belongs. |
-| MCP servers | `schema/mcpServer.ts` (`{serverName, tenantId}` unique, `config: Mixed`), `packages/api/src/mcp/registry/db/ServerConfigsDB.ts` | User servers are encrypted (`encryptConfig`), ACL-shared, and sanitized on write: `sanitizeConfigHeaderMaps` strips credential placeholders from `headers`/`requestHeaders`, `sanitizeUserManagedOAuthConfig` drops `audience` and blocked OAuth URL params. Admin-source `apiKey.key` and `oauth.client_secret` are author secrets that sharing lets others use without seeing. |
-| SSRF guards | `packages/api/src/auth/domain.ts` (`isMCPDomainAllowed`, `isActionDomainAllowed`, `isOAuthUrlAllowed`, `resolveHostnameSSRF`, `isSSRFTarget`), `packages/api/src/mcp/domainValidation.ts`, `mcpSettings.allowedDomains/allowedAddresses` (config.ts l.6064), `oauth/hardenedFetch.ts` | Applied at connect time and OAuth fetch. Marketplace adds no new egress path if installs go through the same registry. |
-| Per-user MCP credentials | `mcp/oauth/tokens.ts` (`MCPTokenStorage`, per user and server), `customUserVars` in `pluginAuth` | Already per user. An installer authorising a server is the existing flow. |
-| Actions | `schema/action.ts` (`metadata.api_key`, `oauth_client_id/secret`, `domain`), duplicate path v1.js l.885 strips `sensitiveFields` by denylist | Actions belong to an agent, not standalone. |
-| Skills | `schema/skill.ts` (`source: inline/github/notion`, `sourceMetadata`, `allowedTools`, `fileCount`, files in `skillFile`), `packages/api/src/skills/*`, GitHub sync in `skills/sync/*`, deployment skills in `skills/deployment.ts` | Skills carry files and `allowedTools`; GitHub sync already models "mirror an upstream and track SHA". |
-| Prompts | `schema/promptGroup.ts` (`productionId`, `command`, `category`, `numberOfGenerations`), `schema/prompt.ts` | Group plus versioned prompts; `productionId` is the published pointer. |
-| Tenancy | `data-schemas/src/config/tenantContext.ts` (`tenantStorage`, `runAsSystem`, `scopedCacheKey`), `models/plugins/tenantIsolation.ts` (`tenantPartitionFilter`, strict mode) | Every new collection uses the plugin; cache keys go through `scopedCacheKey`. |
-| Caching and limits | `packages/api/src/cache/*` (`cacheFactory`, `lock.ts`, `principals.ts`), `api/server/middleware/limiters/*` | Redis-or-memory Keyv, a lock helper, cached principal sets. |
+| Agent marketplace list | `api/server/controllers/agents/v1.js` `getListAgentsHandler` (l.1209), `packages/api/src/agents/marketplace.ts` | The v1 "marketplace" is every agent the caller can access (own, direct shares, groups, roles, public), filtered by `category`, `promoted`, substring `search` on name/description (l.1244-1248), `mine`. It stays as is (§8). |
+| Ordering and cursors | `packages/data-schemas/src/methods/agent.ts` (l.154-560) | Versioned cursors per sort, 409 `cursor_ordering_mismatch`, popular catch-up window (l.245-262) for a key that only grows. v2 reuses this shape. |
+| Agent runtime | `packages/api/src/agents/load.ts:221` | Chat always loads the live agent document; `agent.versions` is edit history read only by `revertAgentVersion`. There is no versioned runtime resolver. |
+| MARKETPLACE permission | `packages/data-provider/src/permissions.ts` (`MARKETPLACE.USE`), `interface.marketplace` in `config.ts` | Gates the page. v2 adds `PUBLISH`. |
+| ACL | `packages/data-schemas/src/methods/aclEntry.ts` (`grantPermission` upserts and `$set`s `permBits`, l.495-540; `findAccessibleResources` unbounded `distinct`, l.620-642), TTL on `expiredAt` (`schema/aclEntry.ts:87`), `packages/api/src/middleware/share.ts` (one `PermissionTypes` per `ResourceType`, l.45-59) | Principals carry the user's own role only (`methods/userGroup.ts:844-846`). PUBLIC is already tenant-scoped. |
+| Admin capabilities, audit | `packages/data-schemas/src/admin/capabilities.ts`, `AUDIT_CATEGORIES`/`AUDIT_ACTIONS` closed lists (`types/admin.ts:1247`, `:1276`), emitter `packages/api/src/admin/audit.ts` (`failClosed`) | Where `manage:marketplace` and the marketplace audit actions go. |
+| MCP servers | `schema/mcpServer.ts` (`serverName` unique per tenant, l.41-48), `methods/mcpServer.ts` (suffixing l.185-193), `packages/api/src/mcp/registry/db/ServerConfigsDB.ts` (`hasAccessViaAgent` l.173-200 returns decrypted config `consumeOnly`), `MCPServersRegistry.ts` (read-through caches), `UserConnectionManager.ts` (in-process connections), `MCPServerUserInputSchema` (`data-provider/src/mcp.ts:630-660`) | Names are a tenant-wide namespace; agent tools are keyed by server name. |
+| SSRF guards | `packages/api/src/auth/domain.ts` (`resolveHostnameSSRF` fails open on lookup error, l.88-96), `mcp/connection.ts` (WebSocket TOCTOU, l.1770-1776), `oauth/validation.ts` | Connect-time pinning exists for http transports, not for WebSocket. |
+| Actions | `schema/action.ts`, secrets on the action (`ActionService.js:477-525`), loaded with `decrypt: true` by agent (`ToolService.js:1790`, `:2302`) | Whoever runs an agent uses its author's action credentials. |
+| Agent create path | `v1.js` `filterAuthorizedTools` (l.454, applied at l.1018) | Strips MCP tools the creator cannot access and recomputes `mcpServerNames`. Agent copies go through it. |
+| Skills | `schema/skill.ts` (`alwaysApply` l.217, `allowedTools`, `source` enum l.188-190, `{name, author, tenantId}` unique l.239), `schema/skillFile.ts` (`storageKey`, `isExecutable`), `agents/skills.ts:423-434` (owned skills default active) | A copied skill is active and, with `alwaysApply`, injected into every turn. |
+| Prompts | `schema/promptGroup.ts` (`productionId`), `schema/prompt.ts` | Group plus versioned prompts. |
+| Tenancy | `config/tenantContext.ts` (`tenantStorage`, `runAsSystem` = unscoped system tenant), `models/plugins/tenantIsolation.ts` (no `bulkWrite` hook, l.167-235) | Writes outside middleware stamp `tenantId` by hand. |
+| Search | `models/plugins/searchTokens.ts`, `utils/search.ts` (`{tenantId, tokens}` indexes, l.170-175) | Index-backed prefix search on any Mongo-compatible store; no `$text` anywhere in the repo. |
+| Config layering | `config.ts:140-167` `BASE_ONLY_CONFIG_SECTIONS`, `BASE_PRINCIPAL_CONFIG_SECTIONS`, `BASE_ONLY_CONFIG_PATHS` | Without registration, role/group/user documents can override a section. |
+| DocumentDB | `packages/data-schemas/src/methods/documentdb.spec.ts` static guard | New queries must pass it. |
 
 ## 2. Data model and versioning
 
-Three new collections in `packages/data-schemas`, all with the tenant isolation plugin.
+Four new collections in `packages/data-schemas`, all with the tenant isolation plugin. Each lands in
+the link that first writes it (§13).
 
 ```ts
 Listing {
   _id, tenantId,
-  kind: 'agent' | 'mcpServer' | 'action' | 'skill' | 'prompt',  // registry, extensible
-  slug,                       // unique per tenant, stable URL
-  ownerId, ownerName,         // author, denormalized name for the card
-  source: { type: ResourceType, id: ObjectId } | null,  // the live resource it was cut from
+  kind: 'agent' | 'mcpServer' | 'skill' | 'prompt',   // registry, extensible
+  slug,                                  // unique per tenant
+  ownerId,                               // author; name read per page, never stored
+  source: { type: ResourceType, id: ObjectId } | null, // resource versions are cut from; null once deleted
   state: 'draft' | 'pending' | 'published' | 'rejected' | 'unlisted' | 'removed',
-  latestVersionId, latestVersion: string,               // last approved version
-  card: { name, summary, iconUrl, category, tags[] },  // copy of latest card for list reads
-  stats: { installs, activeInstalls, favorites, reports, score, scoreAt },
+  visibility: 'private' | 'shared' | 'tenant',          // derived from LISTING ACL rows (§6)
+  latestVersionId, latestVersion,        // last approved
+  card: { name, summary, iconFileId?, category, tags[] }, // copy of latest approved card
+  nameTokens, tagTokens,                 // applySearchTokens, select: false
+  stats: { installs, reports },
   promoted: boolean, promotedRank?: number,
+  materializedId?: ObjectId,             // mcpServer only: the marketplace-owned server (§4)
   createdAt, updatedAt, publishedAt, removedAt?, removedReason?
 }
-ListingVersion {             // immutable once state leaves 'pending'
-  _id, tenantId, listingId, version,  // semver-ish string, monotonic per listing
-  kind, payload,             // kind-specific, validated by the kind's zod schema
-  payloadHash,               // sha256 of canonical JSON, used for dedupe and audit
-  requires: { kind, listingId?, name }[],  // e.g. agent -> its MCP servers, skills
-  capabilities: string[],    // derived: 'network', 'code', 'files', 'tools:<n>', 'oauth'
-  changelog, review: { state, reviewerId, at, notes },
-  secretScan: { passed: boolean, scannerVersion, findings: number },
+ListingVersion {                         // immutable once it leaves 'pending'
+  _id, tenantId, listingId, version,     // integer, monotonic per listing
+  kind, payload,                         // kind's zod schema, allowlisted fields only (§5)
+  files?: { path, size, sha256, storageKey }[],  // skill files, snapshotted (§4)
+  payloadHash,                           // sha256 of canonical JSON plus file hashes
+  requires: { listingId, minVersion }[], // never a bare name
+  capabilities: Capability[],            // derived, see below
+  approvedTools?: string[],              // mcpServer: tool names seen at review
+  changelog,
+  review: { state, reviewerId, at, notes, selfApproved: boolean },
+  scan: { blocked: false, warnings: { path, rule }[], acknowledgedAt?, scannerVersion },
   createdAt
 }
 Install {
   _id, tenantId, userId, listingId, versionId,
-  mode: 'reference' | 'copy',
-  pin: 'latest' | 'exact',
-  targetType: ResourceType, targetId: ObjectId,       // what was created or granted
-  state: 'active' | 'needs_auth' | 'update_available' | 'orphaned',
-  createdAt, updatedAt
+  targetType: ResourceType, targetId: ObjectId,  // pre-allocated before the target exists
+  state: 'pending' | 'active' | 'needs_auth' | 'failed' | 'orphaned' | 'disabled',
+  error?: { code },                      // stable code when failed
+  idempotencyKey, attempts, createdAt, updatedAt
 }
 ListingReport { _id, tenantId, listingId, versionId?, reporterId, reason, note, state, createdAt }
 ```
 
-Kind payloads are a discriminated union in `packages/data-provider` (one zod schema per kind) so
-client and server share one contract. A new kind adds: a payload schema, a `toPayload(resource)`
-projector, an installer, and a card renderer. Nothing else changes.
+`Capability` is a closed union: `network:<host>`, `oauth:<host>`, `tools:<name>`,
+`allowedTools:<name>`, `alwaysApply`, `modelInvocation`, `executableFiles`, `actions:<domain>`,
+`needsCredentials`, `serverInstructions` (never emitted in v2.0 because the field is not
+publishable, kept so the union is stable).
 
-Versioning: publishing cuts a new `ListingVersion` from the live source resource through the
-kind's projector. Versions are never edited; a fix is a new version. `Listing.latestVersionId`
-moves only on approval, so installers never see an unreviewed version.
+Removed from v1: `Install.mode` and `pin` (copy-only), `stats.score`, `scoreAt`, `activeInstalls`,
+`favorites`, `ownerName`, the `action` kind, `card.iconUrl` [T1, T14, T22, T27, T6].
 
-Indexes (each prefixed by `tenantId`, which the isolation plugin adds to every query):
+Versioning: publishing cuts a new `ListingVersion` from the source resource through the kind's
+projector. Versions are never edited. `Listing.latestVersionId` and `card` move only on approval,
+so nobody installs an unreviewed version.
+
+Indexes (every one leads with `tenantId`) [T10]:
 
 - `Listing {tenantId, slug}` unique.
-- `Listing {tenantId, state, kind, publishedAt: -1, _id: 1}`: newest per kind.
-- `Listing {tenantId, state, kind, 'stats.score': -1, _id: 1}`: popular per kind.
-- `Listing {tenantId, state, kind, 'card.category': 1, publishedAt: -1, _id: 1}`.
-- `Listing {tenantId, state, promoted: 1, promotedRank: 1}` partial on `promoted: true`.
-- `Listing {tenantId, ownerId, updatedAt: -1}`: "my listings".
-- `Listing {tenantId, 'source.type', 'source.id'}` unique partial: one listing per resource.
-- Text: Atlas Search or MeiliSearch when configured (the repo already has a Meili logger), else a
-  `$text` index on `card.name, card.summary, card.tags` with a weighted score. No unanchored regex.
-- `ListingVersion {listingId, createdAt: -1}`, `{tenantId, 'review.state', createdAt: 1}` (queue).
-- `Install {tenantId, userId, listingId}` unique; `{listingId, versionId}` for update fan-out.
-- `ListingReport {tenantId, state, createdAt: 1}`, `{listingId, reporterId}` unique (one per user).
+- `Listing {tenantId, state, visibility, publishedAt: -1, _id: -1}` and
+  `{tenantId, state, visibility, 'stats.installs': -1, _id: -1}`: all-kind browse.
+- `Listing {tenantId, state, visibility, kind, publishedAt: -1, _id: -1}` and
+  `{tenantId, state, visibility, kind, 'stats.installs': -1, _id: -1}`: per-kind browse.
+  Category is a filter applied on these walks; a category index is added only if measurement
+  says so.
+- `Listing {tenantId, state, promoted, promotedRank}` partial on `promoted: true`.
+- `Listing {tenantId, ownerId, updatedAt: -1}`: my listings.
+- `Listing {tenantId, 'source.type', 'source.id'}` unique, partial on `source` existing.
+- Token indexes from `applySearchTokens` (`{tenantId, nameTokens}`, `{tenantId, tagTokens}` and
+  their reverses).
+- `ListingVersion {tenantId, listingId, version}` unique; `{tenantId, 'review.state', createdAt}`
+  for the queue.
+- `Install {tenantId, userId, listingId}` unique; `{tenantId, listingId, state}` for takedown and
+  update fan-out; `{tenantId, state, updatedAt}` for the repair sweep.
+- `ListingReport {tenantId, listingId, reporterId}` unique; `{tenantId, state, createdAt}`.
 
 ## 3. Publish, review and takedown
 
 ```
- author edits resource -> "Publish" -> projector builds payload -> secret scan + validation
-   -> ListingVersion(review.state = pending)
-   -> tenant policy: autoApprove(kind, author role)?  yes -> published
-                                                      no  -> moderation queue
-   -> moderator approves -> Listing.latestVersionId moves, card copied, caches bumped
-                rejects  -> author sees notes, version stays rejected (kept for audit)
+ author edits resource -> "Publish" -> projector (allowlist) -> validation + scan + filters
+   -> ListingVersion(review.state = pending), capabilities derived
+   -> autoApprove(kind) and no capability widened vs the approved version?
+        yes -> approved          no -> moderation queue
+   -> approve: latestVersionId and card move; MCP materialized server updated (§4)
+      reject:  notes required, version kept for audit
 ```
 
-- Publishing needs the source resource's `SHARE` bit plus a new `MARKETPLACE.PUBLISH` permission
-  (role-level, default false for USER, true for ADMIN). Public visibility additionally needs the
-  kind's existing `SHARE_PUBLIC` permission, so v2 never widens who can make something public.
-- Moderation is per tenant. A moderator is anyone with the new `manage:marketplace` capability
-  (`admin/capabilities.ts`), grantable per tenant through `systemGrant`. Config chooses
-  auto-approve per kind; the default auto-approves `prompt` and `agent` without tools and
-  queues `mcpServer`, `action`, `skill` and agents that carry tools, actions or MCP servers.
-- A version auto-returns to the queue when its `capabilities` widen compared with the approved
-  one (new domain, new tool, new `allowedTools` entry), even under auto-approve.
-- Unpublish (author): `state = unlisted`. Hidden from browse and search, existing installs keep
-  working, direct link shows "no longer listed".
-- Takedown (moderator): `state = removed` with a reason. Hidden everywhere; reference installs
-  are revoked (ACL grant removed, `Install.state = orphaned`); copy installs stay with the user
-  but show a banner, and the moderator may also choose "disable copies" for a security takedown,
-  which sets a `disabledByTakedown` flag the runtime checks for MCP and actions.
-- Every transition writes an audit record through the existing `auditLog` (`admin/auditLog.ts`).
+- Publishing needs `SHARE` on the source resource and the role permission `MARKETPLACE.PUBLISH`
+  (default false for USER, true for ADMIN). Visibility is a separate step with its own checks (§6).
+- Moderators hold `manage:marketplace` (`admin/capabilities.ts`, granted per tenant through
+  `systemGrant` in the capability editor) [T21].
+- Default `moderation.autoApprove: [prompt]`. Auto-approve covers a first version and any later
+  version whose capabilities do not widen. Any widening (new host, tool, `allowedTools` entry,
+  `alwaysApply`, executable file, action domain) re-queues [T24, T26].
+- Self-approval: a moderator approving their own listing is recorded as a distinct audit action;
+  `moderation.allowSelfApproval` (default `true`, so a single-admin tenant can operate) can be set
+  `false` to require a second moderator [T26].
+- Unpublish (author): `state = unlisted`. Hidden from browse and search; installs keep working.
+- Takedown (moderator): `state = removed` with a reason, then a durable job (below).
+- Reports: one per user per listing; they raise queue priority and nothing else. No auto-hide [T19].
+- Audit: a new `marketplace` category and actions `marketplace.publish`, `.approve`,
+  `.self_approve`, `.reject`, `.unlist`, `.takedown`, `.promote`, `.demote`, `.report`, added to
+  the closed lists in `types/admin.ts` and emitted through `createAdminAuditEmitter`
+  (`packages/api/src/admin/audit.ts`), fail-closed for approve, reject, takedown and promote [T23].
+
+### Takedown job [T11]
+
+Takedown writes `state = removed` (browse stops showing it at once) and enqueues a job row keyed by
+`listingId`, processed under `cache/lock.ts`, resumable by an `Install._id` cursor, retried with
+backoff, and visible to moderators until done. Steps:
+
+1. MCP listing: delete every ACL row on the materialized server with one `deleteMany` by
+   `resourceId`; mark the server disabled through the registry's own update path, which
+   invalidates its read-through caches; then tear down live connections the way MCP server
+   deletion does today. If that teardown proves replica-local in link 6, link 6 adds the
+   cross-replica signal; the takedown is not complete without it.
+2. Copies (agent, skill, prompt): for a security takedown the moderator chooses "disable copies",
+   which sets `marketplace.disabled = true` on each copied resource. The flag lives on the
+   resource the runtime already loads (agent document, skill document, prompt group), so the check
+   adds no query. Without "disable copies" the copies stay and show a banner.
+3. Installs move to `orphaned` (MCP) or `disabled` (disabled copies).
 
 ## 4. Install semantics per kind
 
-| Kind | Default mode | What the installer gets | Updates |
-|---|---|---|---|
-| agent | reference | A VIEW ACL grant on the source agent (today's behaviour), pinned to the approved version through `agent.versions`. | Follows `latest` automatically unless pinned. |
-| agent | copy ("Duplicate") | A new agent owned by the installer, built from the version payload; tools, MCP servers and skills resolved by `requires`; action secrets never copied. | None; the copy is the user's. "Update available" badge with a diff. |
-| mcpServer | copy | A new user `mcpServer` document built from the payload (URL, transport, OAuth metadata without `client_secret`, `customUserVars` declarations, no values), then the existing authorise flow (OAuth per user, or the user's own key into `pluginAuth`). | Badge; user re-applies, re-authorise only when the URL or OAuth issuer changed. |
-| mcpServer | reference (admin listings only) | VIEW grant on a server whose credentials are admin-owned, exactly today's sharing. Only `manage:mcpservers` holders may publish in this mode. | Follows the server. |
-| action | copy | A draft action attached to an agent the user picks, OpenAPI spec and auth type, no key; the user supplies credentials. | Badge. |
-| skill | reference | VIEW grant on the skill (skills already resolve through ACL). | Follows `latest`. |
-| skill | copy | A new skill plus copied `skillFile`s, `source: 'marketplace'`, `sourceMetadata: {listingId, versionId}`, reusing the GitHub sync update path. | Badge, or auto-sync if the user opts in. |
-| prompt | copy | A new prompt group with the version's prompt as `productionId`. | Badge. |
+Copy is the only mode for user-authored content [T1, TRIAGE "Disagreements"]. MCP is the exception:
+one marketplace-owned server per listing.
+
+| Kind | What the installer gets | Updates |
+|---|---|---|
+| prompt | A new prompt group owned by the installer, the version's prompt as `productionId`. | "Update available" with a diff; applying writes a new prompt version. |
+| skill | A new skill owned by the installer (`source: 'marketplace'`, `sourceMetadata: {listingId, versionId}`), its files copied from the version snapshot. Written with `alwaysApply: false` and `skillStates[id] = false` [T7]. A name collision with the installer's own skills gets a numeric suffix. | Diff and apply; applying never re-enables `alwaysApply`. No auto-sync. |
+| mcpServer | A per-user VIEW grant on the listing's materialized server, then the existing per-user authorization (OAuth through `MCPTokenStorage`, or the user's key through `customUserVars`). | The materialized server follows the latest approved version; re-authorization is required when the URL or OAuth host changes. |
+| agent | A new agent owned by the installer, built from the version payload and created through the existing create path, so `filterAuthorizedTools` runs and `mcpServerNames` is recomputed [T3]. Actions are copied as spec, domain and auth type, without secrets [T2]. | Diff and apply. |
+
+**Materialized MCP server.** On first approval of an `mcpServer` listing the marketplace creates one
+`mcpServer` document from the payload (it must parse with `MCPServerUserInputSchema` unchanged,
+then the existing `transformUserApiKeyConfig` and sanitizers), records it in
+`Listing.materializedId`, and writes no OWNER row: no user owns it, so nobody edits it outside a new
+version, and nobody's manual shares can collide with install grants [T4]. Later approvals update it
+through the registry's update path. Installs write USER VIEW rows on it, which only the marketplace
+writes and only uninstall or takedown remove. Why one server and not per-user copies: server names
+are a tenant-wide namespace [T5], the config holds no user content, and credentials are per user
+anyway. Link 6 must audit the readers of `mcpServer.author` and set it to the publishing user
+without implying ownership.
+
+**Agent dependencies** [T5]. `requires` lists `{listingId, minVersion}`. The install dialog shows
+each: already installed at or above `minVersion`, installable inline, or unavailable. Dependencies
+install first, each as its own idempotent install. The agent copy then rewrites every
+`<tool>_mcp_<serverName>` key in `tools` and `tool_options`, and `mcpServerNames`, to the
+materialized server's actual name, and rewrites skill references to the installer's skill copies.
+A dependency that stays unavailable leaves its tools off; the agent still installs.
+
+**State machine** [T18]:
+
+```
+ create Install(pending, targetId = new ObjectId(), idempotencyKey)
+   -> create target with _id = targetId (idempotent: exists -> skip)
+   -> target needs credentials?  yes -> needs_auth   no -> active
+   -> any step throws a coded error -> failed (error.code), target removed if created
+ needs_auth -> active          (user completes Connect)
+ active -> orphaned            (MCP takedown)      active -> disabled (copy disabled by takedown)
+```
+
+The repair sweep picks `pending` rows older than a bound: if the target exists, it finishes the
+row; if not, it retries creation up to `attempts`, then marks `failed`. Because `targetId` is
+pre-allocated there are no untracked orphans. No multi-document transaction is claimed; the
+existing create paths are not session-aware (`ServerConfigsDB.add` creates then grants).
 
 Rules common to all kinds:
 
-- Install is idempotent per `(user, listing)`; a second install of the same listing updates the
-  `Install` row instead of creating a duplicate resource.
-- Dependencies: installing an agent lists its `requires` first. Each missing MCP server or skill
-  is either already available to the user (no action), installable from the marketplace (offered
-  inline), or unavailable (agent installs, the dependent tool stays off with a clear state).
-- Uninstall removes the ACL grant (reference) or offers to delete the copy (copy); it never
-  deletes the source.
-- Pinning: `pin: 'exact'` keeps a reference install on `versionId`; for agents this uses the
-  existing version history. Skills and MCP reference installs are always `latest` in v2.0 (open
-  question 3).
+- One install per `(tenant, user, listing)`. Installing again re-runs the state machine for the
+  same row. Another copy of an agent is the existing Duplicate on the user's copy [T15].
+- Install needs the target kind's `USE` and `CREATE`, and `MARKETPLACE.USE`.
+- Uninstall: MCP removes the user's VIEW row; copies are the user's, and uninstall offers to delete
+  them. The source is never touched.
 
-## 5. Credentials
+## 5. Credentials and content safety [T2, T16, T17]
 
-A listing never carries secrets. This is enforced three ways, and each is tested on its own:
+A listing never carries secrets or author-private references.
 
-1. Allowlist projection. Each kind's `toPayload` builds the payload from named fields only;
-   nothing is spread from the source document. For `mcpServer` the projector emits `url`,
-   `type`, `title`, `description`, `iconPath`, `oauth.{authorization_url, token_url, scope,
-   redirect_uri, client_id when the author marks it public}`, `customUserVars` keys and
-   descriptions, and header names whose values are only `{{user var}}` placeholders. It drops
-   `apiKey.key`, `oauth.client_secret`, every literal header value, `env`, `command`, `args`
-   (stdio is not publishable, see threat model) and OBO settings. The duplicate path's denylist
-   (`sensitiveFields` in v1.js l.888) is the pattern v2 deliberately does not copy.
-2. Secret scan. The canonical payload JSON is scanned before a version is stored: known token
-   shapes (`sk-`, `ghp_`, `xox`, `AKIA`, JWTs, PEM blocks, long high-entropy strings in values,
-   `user:pass@` in URLs, query params named `key/token/secret/sig`). A hit blocks publishing with
-   the path of the field, never the value. `secretScan` on the version records that it ran and
-   with which scanner version.
-3. Proof of absence. The version also stores `payloadHash`; a test fixture per kind builds a
-   source loaded with secrets in every known slot and asserts the projected payload contains
-   none of them byte for byte. The client never receives the source document for a listing it
-   does not own; listing detail reads only `ListingVersion.payload`.
+1. **Per-kind allowlists.** Each projector builds the payload from named fields only; nothing is
+   spread from a document.
+   - `prompt`: name, command, category, prompt text, `numberOfGenerations`.
+   - `skill`: name, description, body, `allowedTools`, `alwaysApply` (recorded as a capability,
+     never applied on install), `disableModelInvocation`, text files up to the size cap. Binary
+     files are refused in v2.0.
+   - `mcpServer`: `url`, `type` (`streamable-http` or `sse` only), `title`, `description`, icon
+     file, `apiKey: { source: 'user', authorization_type, custom_header? }`, `oauth.{authorization_url,
+     token_url, scope, client_id when the author marks it public}`. Never `apiKey.key`,
+     `client_secret`, `redirect_uri` (server-derived), `oauth_headers`, `serverInstructions`,
+     `customUserVars` values, literal header values, `env`, `command`, `args`, `proxy`, OBO.
+   - `agent`: name, description, instructions, provider, model, `model_parameters`, `tools`,
+     `conversation_starters`, `category`, `artifacts`, `recursion_limit`,
+     `hide_sequential_outputs`, `end_after_tools`, skill and MCP references (as `requires`),
+     actions as `{ raw_spec, domain, auth.type, oauth authorization_url/client_url, scope }`.
+     Dropped: `tool_resources`, `code_*`, `git_identity`, `support_contact`, `tool_kwargs`,
+     `tool_options` (rebuilt from tools), `memory_scope`, `avatar` unless an uploaded file.
+     Refused with a stable code: `edges`, `agent_ids`, `subagents` (multi-agent graphs are not
+     publishable in v2.0), and `instructionsPrompt` (the author inlines it first).
+2. **Scan.** Canonical payload JSON and every text file are scanned before a version is stored.
+   Known token shapes (`sk-`, `ghp_`, `xox`, `AKIA`, JWTs, PEM blocks) and URL userinfo or
+   credential-named query params hard-block with the field path, never the value. High-entropy
+   strings are warnings the author must acknowledge and the moderator sees. Tenant content
+   `filters` run on the same text.
+3. **Fixture test per kind.** A source loaded with a secret in every known slot projects to a
+   payload that contains none of them byte for byte. This proves the allowlist, not absence from
+   free text; the scan is defense in depth.
 
-Installers bring their own credentials through the existing flows: MCP OAuth per user
-(`MCPTokenStorage`), `customUserVars` per user (`pluginAuth`), action keys per user. An install
-with missing credentials is `needs_auth`, and the UI shows one "Connect" step per dependency.
+Listing detail returns `ListingVersion.payload` only, never the source document. Installers bring
+their own credentials through the existing flows; an install missing them is `needs_auth` with one
+Connect step per dependency.
 
-## 6. Permissions and visibility
+## 6. Permissions and visibility [T8, T28]
 
-- The `Listing` is a new ACL resource: `ResourceType.LISTING` with `listing_viewer/editor/owner`
-  roles. The owner gets OWNER on publish. Co-maintainers get EDIT (can cut versions).
-- Visibility uses the same ACL principals, so there is no second permission system:
-  private = owner plus explicit USER/GROUP grants (a "shared with me" listing);
-  org = ROLE or GROUP grants, or a tenant-wide grant (open question 1);
-  public = a PUBLIC entry, which requires `SHARE_PUBLIC` for the kind.
-- Browse needs `MARKETPLACE.USE`. Publish needs `MARKETPLACE.PUBLISH`. Moderate needs
-  `manage:marketplace`. Install needs the target kind's own `USE` (and `CREATE` for copies),
-  so a user who cannot create MCP servers cannot install one as a copy.
-- A listing's visibility never grants anything on the source: a reference install creates its own
-  ACL grant through `accessControlService.grantPermission`, recorded on the `Install` row so it
-  can be revoked on uninstall or takedown.
-- Sharing UI reuses `GenericGrantAccessDialog`, `PeoplePicker` and `PublicSharingToggle` with
-  `ResourceType.LISTING`.
+- `ResourceType.LISTING` with seeded `listing_viewer/editor/owner` roles. The author gets OWNER on
+  first publish; co-maintainers get EDIT (may cut versions).
+- Three tiers, all existing principals:
+  - **Private**: owner and explicit users.
+  - **Shared**: groups and roles through `PeoplePicker`.
+  - **Everyone in this tenant**: a PUBLIC row, which needs the listing kind's `SHARE_PUBLIC`.
+  The UI never uses the word "public"; PUBLIC rows are tenant-scoped already. A `ROLE:USER` grant is
+  not used because principals carry the user's own role only.
+- **Share-policy hook.** `packages/api/src/middleware/share.ts` gains a per-resource resolver for
+  `LISTING` (the static map stays for other types). It loads the listing and: refuses any grant
+  unless `state = published`; requires the kind's `SHARE_PUBLIC` for PUBLIC; refuses `expiredAt`
+  on PUBLIC rows; and after the write calls one listing-owned method that recomputes `visibility`
+  from the listing's ACL rows. `PermissionsController` and the CJS route only register it [T25].
+  `visibility` may lag the ACL only for rows changed outside this path; the backfill command's
+  reconcile step (§8) recomputes it.
+- Browse needs `MARKETPLACE.USE`; publish `MARKETPLACE.PUBLISH`; moderate `manage:marketplace`.
+- A listing's visibility never grants anything on its source.
 
 ## 7. Search and ranking
 
-- One endpoint, `GET /api/marketplace/listings?kind=&category=&q=&sort=&cursor=&limit=`, in
-  `packages/api/src/marketplace/` with a thin route in `/api`. `kind` accepts a list.
-- Visibility filter: resolve the caller's principals once (cached by `cache/principals.ts`),
-  then one query: `state = published AND (PUBLIC grant OR _id in accessibleIds)`. For large
-  tenants the public branch is a field, not a join: `Listing.visibility = 'public'` is kept in
-  sync with the PUBLIC ACL entry by the grant service, so the common query is a pure index walk;
-  non-public accessible ids come from the existing ACL index and are bounded per page.
-- Sorts: `newest`, `popular`, `trending`, `name`. Cursors reuse the agent marketplace design:
-  opaque, versioned, naming their ordering, 409 `cursor_ordering_mismatch` on mismatch.
-  `popular` uses `stats.score` (installs and favorites with time decay, recomputed by a
-  batched job, written with `scoreAt`), so the sort key is stored and index-backed instead of
-  computed per request, avoiding the catch-up logic the agent `popular` walk needs.
-- Promoted: a separate small query (`promoted = true` ordered by `promotedRank`) shown as a rail.
-- No N+1: list reads return `card` and `stats` from the `Listing` row only. Author names are
-  denormalized at publish and refreshed by a user rename hook. Per-user state ("installed",
-  "update available", favorite) is one `Install.find({userId, listingId: {$in: pageIds}})` and
-  one favorites lookup per page, in parallel with nothing else serial.
-- Caching: category counts and the promoted rail per tenant in Keyv (`scopedCacheKey`), TTL 60 s,
-  and a per-tenant `marketplace:gen` counter bumped on every publish, approve, takedown or
-  promote; cache keys include the generation, so invalidation is one INCR, never a scan. List
-  pages are not cached (they depend on the caller's ACL). React Query keys live in
-  `packages/data-provider/src/keys.ts`; mutations invalidate `listings`, `listing(id)` and
-  `installs`.
+- `GET /api/marketplace/listings?kind=&category=&q=&sort=&cursor=&limit=` and
+  `GET /api/marketplace/listings/:slug`, in `packages/api/src/marketplace/` with a one-line CJS
+  route registration. Disabled flag: 404.
+- **Two-fetch merge** [T10]. Branch A: `state = published, visibility = 'tenant'` walks the browse
+  index. Branch B: listing ids from `findAccessibleResources(LISTING)` for the caller's principals,
+  capped at 1,000 ids (beyond that, Branch B shows the newest 1,000 and the response says so),
+  queried as `_id: {$in}` with the same sort. Each branch fetches `limit + 1`; the server merges by
+  the sort key and `_id`, and the cursor carries both branch positions. "Shared with me" is a
+  filter that runs Branch B only.
+- **Sorts**: `newest` (`publishedAt`) and `popular` (`stats.installs`, monotonic, with the agent
+  walk's catch-up). The cursor format is versioned and names its ordering; mismatch is 409
+  `cursor_ordering_mismatch`. v1's `oldest`, `author` and `name` sorts are not offered on the v2
+  page; v1's own list keeps them [T14, T26].
+- **Search** [T9]: `q` is tokenized with `computeSearchTokens` and matched on `nameTokens` or
+  `tagTokens` (prefix, index-backed, DocumentDB-safe). With `q`, results are sorted in memory over a
+  capped candidate set (500), as user search does today. No `$text`, no Atlas or Meili.
+- **Promoted** rail: one indexed query on the promoted index, filtered to tenant visibility.
+- **No N+1**: per page, in parallel: `Install.find({userId, listingId: {$in: pageIds}})` and one
+  `User.find({_id: {$in: ownerIds}})` for author names [T22].
+- **No caching in v2.0**: the reads are indexed and small; there is no generation counter.
 
-## 8. Migration from v1 (no breaking changes)
+## 8. Relationship to v1 (no mirror, no dual write) [T12, T13]
 
-- v1 routes (`GET /api/agents`, `/api/agents/categories`), the `workspace/marketplace` page,
-  `agent.is_promoted`, `agentCategory`, and `interface.marketplace` keep working unchanged while
-  `marketplace.v2.enabled` is false, and keep working after it is true (the agent selector, mention
-  menu and schedule pickers read `/api/agents` regardless of the marketplace).
-- Backfill: a resumable, idempotent migration (`_id` cursor, batches of 500, one `bulkWrite`
-  per batch, run with `runAsSystem` per tenant) creates one `kind: 'agent'` `Listing` per agent
-  that has a PUBLIC or ROLE/GROUP VIEW grant, with `source` pointing at the agent, a
-  `ListingVersion` projected from the agent's current version, `state = published` (these were
-  already visible; they skip the queue), `promoted` copied from `is_promoted`, categories mapped
-  one to one. It never touches the agent or its ACL entries.
-- Dual write while both exist: agent share, unshare, promote and delete hooks update the mirror
-  listing. One writer: the v1 fields stay authoritative for v1 until a later release removes v1.
-- When v2 is enabled the `workspace/marketplace` route renders the v2 page with `kind=agent`
-  preselected, so old links and bookmarks land in the same place. `/:category` maps to the
-  category filter.
-- Mixed versions during a rolling deploy: v2 reads tolerate agents without a mirror (they simply
-  do not appear in v2 until backfilled); old replicas ignore the new collections.
+- v1 is untouched: `/api/agents`, `/api/agents/categories`, `agent.is_promoted`, `agentCategory`,
+  `interface.marketplace`, and the agent selector, mention menu and schedule pickers.
+- v1 sharing and v2 listings are different things: v1 shares a live agent, v2 publishes a reviewed
+  version others copy. v2 does not mirror v1 and has no dual write.
+- When the route switches (link 11), `workspace/marketplace` renders the v2 page. Its Agents tab
+  has a "Shared with you" section driven by the v1 list API, so nobody loses an agent they could see
+  before. `/:category` maps to the category filter.
+- Source deletion (`v1.js`, `packages/api/src/agents/deletion.ts`, `packages/api/src/user/erasure.ts`,
+  and the skill, prompt and MCP delete paths) sets `Listing.source = null`; existing versions and
+  installs are unaffected. User erasure also unlists the user's listings.
+- **Optional assisted backfill** (owner decision 6), an admin command, not a migration:
+  enumerate tenant ids under `runAsSystem`, then for each tenant run inside
+  `tenantStorage.run({ tenantId })`; walk agents with a PUBLIC, ROLE or GROUP VIEW grant by `_id`
+  cursor in batches of 200; for each, project, scan and write `Listing` (upsert on
+  `{tenantId, source}`), `ListingVersion` (upsert on `{tenantId, listingId, version}`) and the
+  `LISTING` OWNER row (upsert on the ACL principal key), stamping `tenantId` and search tokens by
+  hand where `bulkWrite` is used. Versions land `pending` in the queue, or `draft` with the scan
+  findings when blocked; nothing is auto-published. A per-tenant marker records the last cursor and
+  completion. A `--reconcile` mode recomputes `visibility` for every listing.
 
-## 9. Configuration and admin controls
+## 9. Configuration and admin controls [T21]
 
 ```yaml
 marketplace:
-  enabled: false              # feature flag; false keeps v1 exactly as today
-  kinds: [agent, prompt, skill, mcpServer, action]   # which kinds are listable
+  enabled: false                  # yaml-only; false keeps today's behavior exactly
+  kinds: [prompt, skill, mcpServer, agent]
   moderation:
-    autoApprove: [prompt]     # kinds that skip the queue; agents with tools never do
-    requireReviewOnCapabilityChange: true
+    autoApprove: [prompt]         # first versions and non-widening updates only
+    allowSelfApproval: true
   publish:
-    maxListingsPerUser: 50
-    maxVersionsPerDay: 20
-  mcp:
-    allowReferenceInstall: adminOnly   # adminOnly | never
-  reports:
-    autoHideThreshold: 5      # distinct reporters before a listing is hidden pending review
-  ranking:
-    scoreHalfLifeDays: 14
+    maxListingsPerUser: 50        # Mongo count
+    maxVersionsPerDay: 20         # Mongo count
+  skills:
+    maxFileBytes: 1048576
+    maxVersionBytes: 5242880
 ```
 
-- Lives under a new top-level `marketplace` key in `configSchema`
-  (`packages/data-provider/src/config.ts`), every field defaulted to reproduce today. Role-seeded
-  permission fields stay in `interface.marketplace` (`use` exists; add `publish`), following
-  `PERMISSION_TYPE_INTERFACE_FIELDS`.
-- Tenant overrides go through the existing admin config store (`admin/config.ts`), so each tenant
-  can pick its own moderation policy.
-- Admin UI: the existing `MarketplaceAdminSettings` dialog gains publish/moderate toggles; a
-  moderation queue page sits under the workspace; promote, demote and takedown act from the
+- New top-level `marketplace` in `configSchema`, every field defaulted to reproduce today.
+  `marketplace` joins `BASE_PRINCIPAL_CONFIG_SECTIONS` (tenant base only, no role, group or user
+  overrides); `marketplace.enabled` joins `BASE_ONLY_CONFIG_PATHS`.
+- Role permissions stay in `interface.marketplace`: `use` exists, `publish` is added.
+- `MarketplaceAdminSettings` gains the `PUBLISH` toggle only; `manage:marketplace` is granted in the
+  admin capability editor.
+- Moderation queue at `/workspace/marketplace/review`; promote, demote and takedown from the
   listing detail for moderators.
 
 ## 10. Threat model
 
 | Threat | Mitigation |
 |---|---|
-| Malicious MCP endpoint (SSRF to internal hosts, metadata IPs) | Payload URL validated at publish and again at install and connect with `isMCPDomainAllowed` and `resolveHostnameSSRF`; `mcpSettings.allowedDomains/allowedAddresses` apply unchanged because the installed server goes through the same registry. OAuth endpoints checked with `isOAuthUrlAllowed`; fetches use `hardenedFetch`. Moderators see the resolved host and IP class in the queue. DNS rebinding is covered by connect-time resolution, not publish-time. |
-| stdio MCP servers (arbitrary command) | Not publishable. The projector refuses `type: stdio`; only remote transports (`streamable-http`, `sse`, `websocket`) list. |
-| Credential exfiltration through placeholders | Header maps pass `sanitizeConfigHeaderMaps` and OAuth `sanitizeUserManagedOAuthConfig` on install, same as user-created servers today, so a listing cannot name `{{LIBRECHAT_USER_*}}` or OBO placeholders. |
-| Prompt injection in skills, prompts, tool descriptions | Content is data: shown verbatim in detail with a "contains instructions to the model" notice; skill `allowedTools` and MCP tool lists are surfaced as capabilities and widening them forces review. Installed skills keep the user's tool approval settings; a listing cannot set `disableModelInvocation: false` on a skill the tenant forces to manual. Tool descriptions from MCP servers are fetched at connect, not trusted from the listing. |
-| Privilege escalation through a shared agent with tools | A reference-installed agent runs tools with the installer's credentials, never the author's: MCP servers resolve per user, actions need the installer's key. Admin-credentialed MCP servers in an agent require the installer to have their own VIEW on that server (today's `hasAccessViaAgent` logic is reviewed so a marketplace grant does not imply server access). |
-| Tenant isolation | Every collection has the isolation plugin in strict mode; caches use `scopedCacheKey`; the backfill runs per tenant. Cross-tenant listing is out of scope. A test asserts a tenant-A listing is invisible and uninstallable from tenant B, including by direct id. |
-| Supply-chain swap (author changes behaviour after approval) | Versions are immutable; `latestVersionId` moves only on approval; capability widening re-queues; installs can pin. |
-| Rate limits and abuse | New limiters in `middleware/limiters` (Keyv-backed like `shareLimiters.js`): publish (per user per day), install (per user per minute), report (per user per day), search (per user per minute). Per-user listing cap. Reports: one per user per listing; at the threshold the listing is hidden pending review. |
-| Spam and impersonation | Slugs and names checked against reserved words and existing promoted listings; the author's name is shown from the user record, not the payload. |
-| Data disclosure | Listing detail never returns the source resource; errors map to stable codes (`LISTING_NOT_FOUND`, `LISTING_SECRET_DETECTED` with field path, `LISTING_FORBIDDEN`, `INSTALL_DEPENDENCY_MISSING`) per AGENTS.md "Service failures". |
+| Author changes behavior after approval | Installs are built from immutable approved versions; nothing runs the author's live resource [T1]. Updates reach a user only when they apply a diff. Capability widening re-queues. |
+| Author credentials used by installers | Payloads never carry secrets (§5). No agent VIEW grants are created, so `hasAccessViaAgent` gives installers nothing; agent copies pass `filterAuthorizedTools` [T2, T3]. Admin-credentialed MCP listings are out of v2.0. |
+| Malicious MCP endpoint, SSRF | Only `streamable-http` and `sse` (SSRF-safe connect); `stdio` and `websocket` refused [T6]. URL and OAuth hosts resolved fail-closed at publish and install, and by the existing guards at connect; `mcpSettings.allowedDomains/allowedAddresses` apply because the server is a normal registry entry. |
+| OAuth phishing | OAuth host shown beside the server host in the queue and install dialog and must share its registrable domain unless a moderator overrides; `redirect_uri` is server-derived [T17]. |
+| Actions inside agent copies | `domain`, OpenAPI `servers[].url` and OAuth URLs checked against `actions.allowedDomains/allowedAddresses` at publish and install [T6]. |
+| Prompt injection in skills, prompts, instructions | Shown verbatim with a notice. `alwaysApply`, `allowedTools`, model invocation and executable files are capabilities that force review; skill installs are inactive with `alwaysApply` off [T7]. Remote MCP tool descriptions come from the server at connect; the tool names seen at review are shown at install. |
+| Remote MCP tool drift | Not detected in v2.0 (owner decision 8). |
+| Tenant isolation | Isolation plugin on all four collections; hand-stamped `tenantId` wherever `bulkWrite` is used; a test asserts a tenant-A listing is invisible and uninstallable from tenant B by direct id and slug. |
+| Abuse | Caps by Mongo count; per-minute burst limiters from `packages/api` factories; one report per user per listing; no auto-hide [T19, T20]. |
+| Impersonation | Slugs and names checked against reserved words and promoted listings; the author is shown from the user record. |
+| Data disclosure | Detail never returns the source. Stable codes: `LISTING_NOT_FOUND`, `LISTING_FORBIDDEN`, `LISTING_SECRET_DETECTED` (field path only), `LISTING_FIELD_UNSUPPORTED`, `LISTING_TRANSPORT_UNSUPPORTED`, `LISTING_HOST_UNRESOLVED`, `INSTALL_DEPENDENCY_MISSING`, `INSTALL_NAME_CONFLICT`. |
 
 ## 11. Performance and reliability
 
-- Every read in §7 is one indexed query plus at most two batched lookups in parallel; budgets:
-  list p95 under 150 ms server time at 100k listings, detail under 50 ms. Measured with the
-  `e2e/lighthouse` lane (250 ms per Mongo query) for the page's LCP.
-- Install is a short transaction where the deployment supports it (copy resource, ACL grant,
-  `Install` row); otherwise an ordered write with the `Install` row first in `pending` and a
-  repair sweep for rows stuck in `pending`, following the idempotent install key.
-- Stats are counters updated with `$inc` off the request path (fire and forget with a retry
-  queue); `score` recomputed by a scheduled batch with a lock (`cache/lock.ts`), so one slow job
-  never blocks a request.
-- Failure modes: search backend down falls back to `$text`; cache down means direct reads;
-  moderation queue backlog never blocks existing installs; a removed dependency marks installs
-  `orphaned` rather than failing the agent at chat time.
-- Cache invalidation is generation based (one INCR per tenant), so no stale promoted rail after
-  a takedown beyond the 60 s TTL ceiling, and none at all on the same replica.
+- Query budget per endpoint, asserted in tests [T30]: list is at most 2 listing queries, 1 ACL
+  query, 1 install query and 1 user query, all parallel after the principal lookup; detail is 3.
+  Lighthouse measures the page's LCP only.
+- `stats.installs` is a direct `$inc` on install and `$inc -1` on uninstall, in the request.
+- Failure modes: moderation backlog never blocks existing installs; a removed dependency marks
+  installs `orphaned` rather than failing the agent at chat time; a stuck takedown job stays visible
+  and retries.
 
 ## 12. UI
 
-All screens compose `@librechat/client`: `OGDialogTemplate`, `DropdownPopup` with
-`Ariakit.MenuButton` (sort and kind menus, per AGENTS.md), `TooltipAnchor` for icon-button
-tooltips, `InfoHoverCard` for (?) hints, `Skeleton`, `Button`, semantic theme roles only. The v1
-grid (`VirtualizedAgentGrid`), `CategoryTabs`, `SearchBar`, `SortDropdown`, `MineFilterToggle`
-and `AgentDetailContent` generalize into kind-aware versions instead of new components. Panels
-and dialogs animate on open and close; switching between panels is instant; hover controls
-reserve their space so nothing shifts.
-
-Browse (`/workspace/marketplace`):
+All screens compose `@librechat/client` primitives (`OGDialogTemplate`, `DropdownPopup` with
+`Ariakit.MenuButton`, `TooltipAnchor`, `InfoHoverCard`, `Skeleton`, `Button`), semantic theme roles
+only, strings through `useLocalize`. The v1 grid, `CategoryTabs`, `SearchBar`, `SortDropdown` and
+the detail content generalize into kind-aware versions.
 
 ```
- Marketplace                                   [Search.........] [Sort v] [Mine]
- [All] [Agents] [MCP servers] [Skills] [Prompts] [Tools]       <- kind chips
- Category: [All] [Productivity] [Code] ...                     <- per kind
- Promoted ------------------------------------------------------------
- [card] [card] [card]
- ---------------------------------------------------------------------
- [icon] Name            kind badge   (installed) |  [icon] Name ...
-        summary two lines                        |
-        author . 1.2k installs . v1.4            |
+ Marketplace                                 [Search.........] [Sort v] [Mine]
+ [All] [Agents] [MCP servers] [Skills] [Prompts]   [Shared with me]
+ Category: [All] [Productivity] [Code] ...
+ Promoted ------------------------------------------------------------------
+ [icon] Name   kind badge  (installed)  author . 1.2k installs . v4
 ```
 
-Detail (sheet over the grid, deep link `/workspace/marketplace/l/:slug`):
+Detail (`/workspace/marketplace/l/:slug`): Overview, Capabilities, Versions, Requires. Capabilities
+show hosts, OAuth host, tools, `alwaysApply`, executable files, and "needs your credentials".
 
-```
- [icon] Name  v1.4  kind badge                     [Install v] [Share] [...]
- by Author . updated 3 days ago . 1.2k installs
- Overview | Capabilities | Versions | Requires
- Capabilities: network: api.example.com (?)  OAuth: example.com  tools: 6
- Requires: MCP server "Linear" [Install] . skill "Triage" [Installed]
- [...] menu: Report, Copy link, (moderator) Promote, Take down
-```
+Install dialog: dependency list with inline installs, then one Connect step per credentialed
+dependency; skills end with an explicit "Turn on" choice, off by default.
 
-Install flow (dialog, one step per kind, skipped when not needed):
+Publish wizard: Listing details, Review (projected payload, capabilities, scan warnings to
+acknowledge), Visibility (Private, Shared, Everyone in this tenant), then Submit or Publish.
 
-- agent: choose "Use" (reference) or "Make a copy"; dependency list with inline installs.
-- mcpServer: review URL and host, then "Connect" (existing OAuth or key dialog); done state shows
-  tools discovered.
-- action: pick the target agent, enter credentials.
-- skill and prompt: one click; copy for prompt, choice for skill.
+Moderation queue: pending versions oldest first with capability diff against the approved version,
+report count, self-approval marker.
 
-Publish flow (from the resource's own editor menu, "Publish to marketplace"):
+## 13. Stack
 
-```
- 1 Listing   name, summary, category, tags, icon (prefilled from resource)
- 2 Review    projected payload (what others will receive), capabilities, secret scan result
- 3 Visible   private / groups and roles (PeoplePicker) / public (needs SHARE_PUBLIC)
- [Submit for review] or [Publish] when auto-approved
-```
+Every link is behind `marketplace.enabled`, passes on its own, changes no v1 behavior, and names
+the CJS files it touches, which gain registration only [T25, T29]. Sizes include tests.
 
-Moderation queue (`/workspace/marketplace/review`, `manage:marketplace` only): a table of
-pending versions oldest first, columns kind, listing, author, capability diff vs approved,
-reports; row opens the detail with Approve and Reject (notes required for reject).
+| # | Link | Contents | CJS touched | Size |
+|---|---|---|---|---|
+| 1 | Listing model and ACL type | `Listing`, `ListingVersion` schemas, indexes, search tokens; `ResourceType.LISTING`, seeded roles; LISTING share-policy hook and `visibility` method; `MARKETPLACE.PUBLISH`, `manage:marketplace`; `marketplace` config schema and base-only registration; audit category and actions. | `routes/accessPermissions.js`, `middleware/accessResources` (registration) | ~1,100 |
+| 2 | Read API | List (two-fetch merge, cursors, tokens), detail, promoted; data-provider types, keys, services. | one route file | ~900 |
+| 3 | Publish: prompt and skill | Kind registry, prompt and skill projectors, skill file snapshot, scan, filters, caps, burst limiter, publish endpoint, auto-approve path. | route registration, limiter wrapper | ~1,200 |
+| 4 | Moderation | Queue, approve, reject, self-approval, unlist, promote, reports, takedown job framework (hide plus job row, no install fan-out yet). | route registration | ~1,000 |
+| 5 | Install core: prompt and skill | `Install` schema, state machine, pre-allocated `targetId`, repair sweep, prompt and skill installers (inactive, `alwaysApply` off, name suffix, `source: 'marketplace'`), uninstall, update apply, takedown fan-out for copies with `marketplace.disabled` checks. | route registration | ~1,300 |
+| 6 | MCP kind | Projector, transport refusal, fail-closed resolution, OAuth host rule, materialized server, VIEW installs, `needs_auth`, takedown: ACL delete, registry invalidation, connection teardown (cross-replica if needed). | none expected | ~1,200 |
+| 7 | Agent kind | Projector allowlist and refusals, action secret stripping and domain checks, `requires`, dependency-first install, tool-key and skill-ref rewrite through the existing create path, disabled-copy check at load. | `v1.js` only if the create path must be exported to `packages/api`; otherwise none | ~1,400 |
+| 8 | Browse, detail and install UI | Kind chips, generalized grid and detail, install dialog, mounted at a flag-gated `/workspace/marketplace/v2` route. | none | ~1,400 |
+| 9 | Publish and moderation UI | Publish wizard from each resource's menu, queue page, `PUBLISH` admin toggle. | none | ~1,300 |
+| 10 | Assisted agent backfill (optional) | Admin command per §8 with reconcile mode. | a script entry | ~600 |
+| 11 | Route switch | `workspace/marketplace` renders v2 when enabled, with the "Shared with you" section on v1's API; old links map. | none | ~300 |
 
-## 13. Proposed phase 2 stack
+Linear order; each link builds on the previous one. 5 depends on 3 and 4; 6 and 7 need 5 (install
+lifecycle); 7 needs 6 for MCP dependencies; 8 needs 2 and 5 to 7; 11 needs 8 and 9 so the
+moderation UI exists before the flag can be turned on. The librechat.ai config reference and admin
+guide follow link 11 in the other repository.
 
-Each link is behind `marketplace.enabled`, passes on its own, and changes no v1 behaviour.
+## 14. Owner decisions
 
-| # | Link | Contents | Rough size |
-|---|---|---|---|
-| 1 | Data model and read API | `Listing`, `ListingVersion`, `Install`, `ListingReport` schemas and methods in data-schemas; `ResourceType.LISTING` and roles; `marketplace` config schema; `GET /api/marketplace/listings` and detail with cursors; data-provider types and keys. Seeds nothing. | ~1,300 lines |
-| 2 | Publish and moderation (server) | Kind registry with `agent` and `prompt` projectors, secret scan, publish, approve, reject, unlist, takedown, reports, limiters, audit, `manage:marketplace`, `MARKETPLACE.PUBLISH`. | ~1,400 |
-| 3 | Install (server) for agent, prompt, skill | Installers, `Install` lifecycle, dependency resolution, update badges, uninstall. | ~1,200 |
-| 4 | MCP server and action kinds | Projectors with the allowlist and stdio refusal, SSRF checks at publish and install, `needs_auth` state, takedown disable flag at runtime. | ~1,100 |
-| 5 | v1 backfill and dual write | Migration script, agent share/promote/delete hooks, route switch for `workspace/marketplace`. | ~700 |
-| 6 | Browse and detail UI | Kind chips, generalized grid and detail, install dialog. | ~1,400 |
-| 7 | Publish flow and moderation UI | Publish wizard, queue page, admin settings additions. | ~1,200 |
-| 8 | Docs hand-off | librechat.ai config reference and admin guide (separate repo PR). | ~400 |
-
-Links 3 and 4 can be reviewed in parallel once 2 lands; 6 needs 1 and 3; 7 needs 2.
-
-## 14. Open questions for the owner
-
-1. **Org visibility**: is "org" a tenant-wide grant (everyone in the tenant) or only explicit
-   groups and roles? Recommendation: tenant-wide as a new principal-free option backed by a ROLE
-   grant on the default user role, so no new principal type is needed.
-2. **Agent install default**: reference ("Use", today's behaviour) or copy? Recommendation:
-   reference by default, copy as a secondary action, because reference keeps updates and
-   takedowns effective.
-3. **Version pinning for reference installs of skills and MCP**: needed in v2.0? Recommendation:
-   no; ship `latest` plus mandatory review on capability change, add pinning later if asked.
-4. **Admin-credentialed MCP servers** (author pays, users never see the key): allow as listings?
-   Recommendation: only for `manage:mcpservers` holders, reference mode only, never public.
-5. **Standalone tools**: actions are agent-bound today. List them as a kind now, or wait until a
-   standalone action resource exists? Recommendation: list them now as copy-only, attached to an
-   agent at install time.
-6. **Search backend**: require Meili/Atlas Search, or ship `$text` and add the backend later?
-   Recommendation: ship `$text` (works everywhere, DocumentDB included), add the backend behind
-   config.
-7. **Ratings and reviews**: in scope for v2? Recommendation: no; installs, favorites and reports
-   only, ratings as a follow-up after moderation proves out.
-8. **Cross-tenant or public registry** (a listing visible to several tenants): Recommendation: out
-   of scope; design keeps `tenantId` on every row so a later system-tenant catalog is additive.
+1. **Agents: copy-only or reference.** Recommendation: copy-only in v2.0. Reference to the live
+   agent defeats review, runs author action keys and opens `hasAccessViaAgent`. A reference to an
+   approved snapshot is possible later, but needs a versioned runtime resolver and a system owner
+   that do not exist today.
+2. **Visibility tiers.** Recommendation: Private (users), Shared (groups, roles), Everyone in this
+   tenant (PUBLIC with the kind's `SHARE_PUBLIC`). Drop the v1 idea of a `ROLE:USER` grant, which
+   misses admins and custom roles.
+3. **v2.0 scope.** Recommendation: ship prompt, skill, MCP server and agent (copy), newest and
+   popular sorts, token search, promoted rail, reports to the queue, takedown job. Defer standalone
+   actions, admin-credentialed MCP listings, pinning, trending, favorites, ratings, auto-hide,
+   external search, tool drift detection, binary skill files and multi-agent graphs.
+4. **MCP install model.** Recommendation: one marketplace-owned server per listing with per-user
+   VIEW and per-user credentials, not per-user copies (tenant-wide name space, nothing user-owned in
+   the config).
+5. **Admin-credentialed MCP servers** (publisher's key, users never see it). Recommendation: not in
+   v2.0; admins keep sharing them through existing MCP sharing. If wanted later: `manage:mcpservers`
+   holders only, never Everyone in this tenant, enforced in the share-policy hook.
+6. **v1 agents.** Recommendation: no automatic mirror. Ship link 10 only if the owner wants
+   existing shared agents seeded into the queue; it never auto-publishes.
+7. **Self-approval default.** Recommendation: allowed and separately audited by default
+   (`allowSelfApproval: true`) so single-admin tenants work; large tenants set it `false`.
+8. **Remote MCP tool drift.** Recommendation: v2.1; v2.0 records and shows the tool names seen at
+   review.
