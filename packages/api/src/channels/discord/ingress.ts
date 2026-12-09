@@ -9,6 +9,7 @@ import type { AdmittedInteraction, DiscordConsentAuthority } from './commands';
 import type { DiscordMetricsSink } from './telemetry';
 import type { DiscordChannels } from './normalize';
 import type { DiscordKeyring } from './keys';
+import { createDiscordComponents } from './component';
 import { createDiscordTelemetry } from './telemetry';
 import { createDiscordControl } from './control';
 import { manifestVersion } from './manifest';
@@ -28,7 +29,7 @@ export function createDiscordIngressRuntime(deps: {
   ) => ReturnType<typeof createDiscordInboxStorage>;
   markFlushed: (applicationId: string, eventId: string) => Promise<void>;
   credentialKey: () => string | undefined;
-  keys: Pick<DiscordKeyring, 'seal'>;
+  keys: Pick<DiscordKeyring, 'seal' | 'mac' | 'macs' | 'verify'>;
   sender?: (
     event: AdmittedInteraction,
     admitted: DiscordConsentAuthority | null,
@@ -42,6 +43,7 @@ export function createDiscordIngressRuntime(deps: {
   return createDiscordControl({
     channels: deps.channels,
     now: deps.now,
+    component: async (id, scope, at) => createDiscordComponents(deps.keys).open(id, scope, at),
     observe: createDiscordTelemetry({ logger: deps.logger, metrics: deps.metrics }).ingress,
     serviceToken: deps.serviceToken,
     slackToken: deps.slackToken,
