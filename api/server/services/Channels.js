@@ -6,6 +6,8 @@ const {
   createChannelResponseProjection,
   createChannelResponseRetirement,
   createChannelIdentityHandlers,
+  createChannelLinkHandlers,
+  createSlackLinkAdapter,
   createChannelFeedbackRuntime,
   sendFeedbackScore,
   getSafeErrorMetadata,
@@ -110,6 +112,15 @@ const identityHandlers = createChannelIdentityHandlers({
   personal: require('./DiscordControl').personal,
   guard: handlers.service,
 });
+/** The API's Channels registrations; link routes recognize exactly these providers. */
+const registrations = [
+  { name: 'slack', channels: { links: createSlackLinkAdapter(authority.identity) } },
+  require('./DiscordControl').descriptor,
+];
+const linkHandlers = createChannelLinkHandlers({
+  registrations,
+  links: async () => (await getChannelConfig()).links,
+});
 const feedback = createChannelFeedbackRuntime({
   guard: handlers.service,
   getWorkerSettings: policy.workerSettings,
@@ -132,6 +143,7 @@ module.exports = {
   ...handlers,
   runs,
   identityHandlers,
+  linkHandlers,
   feedbackHandlers: feedback.handlers,
   initializeChannelFeedback: feedback.initialize,
   stopChannelFeedback: feedback.stop,
