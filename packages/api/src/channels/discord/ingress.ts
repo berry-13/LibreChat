@@ -6,10 +6,13 @@ import type {
 } from '@librechat/data-schemas';
 import type { DiscordChannelConfig } from 'librechat-data-provider';
 import type { AdmittedInteraction, DiscordConsentAuthority } from './commands';
+import type { DiscordMetricsSink } from './telemetry';
 import type { DiscordChannels } from './normalize';
-import { encryptCredential } from '~/crypto/credentials';
+import type { DiscordKeyring } from './keys';
+import { createDiscordTelemetry } from './telemetry';
 import { createDiscordControl } from './control';
 import { manifestVersion } from './manifest';
+import { discordInboxScope } from './keys';
 
 export function createDiscordIngressRuntime(deps: {
   /** The API's Discord Channels registration; its normalizer maps verified payloads. */
@@ -25,10 +28,13 @@ export function createDiscordIngressRuntime(deps: {
   ) => ReturnType<typeof createDiscordInboxStorage>;
   markFlushed: (applicationId: string, eventId: string) => Promise<void>;
   credentialKey: () => string | undefined;
+  keys: Pick<DiscordKeyring, 'seal'>;
   sender?: (
     event: AdmittedInteraction,
     admitted: DiscordConsentAuthority | null,
   ) => Promise<AdmittedInteraction['sender'] | null>;
+  logger: Parameters<typeof createDiscordTelemetry>[0]['logger'];
+  metrics?: DiscordMetricsSink;
   now?: () => number;
 }): ReturnType<typeof createDiscordControl> {
   const clock = deps.now ?? Date.now;
@@ -36,6 +42,7 @@ export function createDiscordIngressRuntime(deps: {
   return createDiscordControl({
     channels: deps.channels,
     now: deps.now,
+    observe: createDiscordTelemetry({ logger: deps.logger, metrics: deps.metrics }).ingress,
     serviceToken: deps.serviceToken,
     slackToken: deps.slackToken,
     security: deps.security,
@@ -118,12 +125,14 @@ export function createDiscordIngressRuntime(deps: {
             awaitFlush: true,
             publicReply: Boolean(sender && event.ask?.public),
             expiresAt,
-            encryptedPayload: await encryptCredential(
+            encryptedPayload: deps.keys.seal(
+              'inbox',
               JSON.stringify({
                 ...captured,
                 ...(event.ask && { ask: { ...event.ask, public: Boolean(sender) } }),
                 ...(sender ? { sender } : {}),
               }),
+              discordInboxScope(event.applicationId, event.eventId),
             ),
           },
           now,

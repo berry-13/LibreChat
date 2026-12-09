@@ -14,7 +14,6 @@ import {
   createModels,
   createMethods,
   tenantStorage,
-  decryptV3,
   createDiscordApplicationLookup,
   createDiscordApplicationStorage,
   createDiscordGuildStorage,
@@ -24,6 +23,7 @@ import {
   createDiscordConsentStorage,
   createDiscordBindingStorage,
 } from '@librechat/data-schemas';
+import { createDiscordDeploymentKeys, discordInboxScope } from './keys';
 import { createDiscordAskSender } from './commandAuthority';
 import { normalizeDiscordInteraction } from './normalize';
 import { createDiscordCommandService } from './commands';
@@ -65,6 +65,7 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
   let waveCount = 0;
   let openWave: Promise<void> | null = null;
   const sender = jest.fn();
+  const info = jest.fn<void, [string, Record<string, string | number>?]>();
   const revision = randomUUID();
   const registrationGeneration = randomUUID();
   const event = (type: number, eventTime = Date.now()) => ({
@@ -180,6 +181,8 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
       admission: createDiscordAdmissionLookup(db),
       markFlushed: createDiscordAckMarker(db),
       credentialKey: () => process.env.CREDS_KEY,
+      keys: createDiscordDeploymentKeys(process.env),
+      logger: { info },
     });
     app.use(express.json());
     app.get('/control/bootstrap', runtime.bootstrap);
@@ -385,14 +388,15 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
         ['/guilds/' + guildId + '/members/' + actorId]: { roles: [] },
       };
       const applications = createDiscordApplicationStorage(db);
-      const decrypt = jest.fn(async (value: string) => decryptV3(value));
+      const keys = createDiscordDeploymentKeys(process.env);
+      const open = jest.fn(keys.open);
       const personal = createDiscordPersonalLinks({
         bindings,
         consent,
         guilds,
         applications,
         canUse: async () => true,
-        decrypt,
+        keys: { open },
         readSettings: async () => discordChannelConfigSchema.parse({ enabled: true }),
         provider: createDiscordProviderFactory({
           fetch: async (url) =>
@@ -402,7 +406,7 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
       const visible = (await personal.list(userId)).find(
         (x) => x.linkId === 'discord.' + issued.linkId,
       );
-      expect(decrypt).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledTimes(1);
       expect(visible).toMatchObject({
         state: 'active',
         destination: { guild: 'Guild', channel: 'support' },
@@ -475,6 +479,7 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
 
   it('authenticates the dedicated provider before signed ping or command admission', async () => {
     expect(acceptsChannelServiceToken('Bearer ' + discord, slack)).toBe(false);
+    info.mockClear();
     const ping = envelope({ application_id: applicationId, type: 1 });
     await submit(ping, slack).expect(401);
     await submit(ping).expect(200, { type: 1 });
@@ -488,6 +493,19 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
     } finally {
       enabled = true;
     }
+    expect(
+      info.mock.calls.map(([event, fields]) => [event, fields?.reason, fields?.httpStatus]),
+    ).toEqual(
+      [
+        ['unauthorized_gateway', 401],
+        ['ok', 200],
+        ['unknown_application', 401],
+        ['application_mismatch', 400],
+        ['bad_signature', 401],
+        ['timestamp_skew', 401],
+        ['disabled', 404],
+      ].map((row) => ['discord.ingress.decision', ...row]),
+    );
   });
 
   it.each([false, true])(
@@ -724,7 +742,17 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
     expect(rows).toHaveLength(1);
     expect(rows[0].tenantId).toBe(tenantId);
     expect(JSON.stringify(rows)).not.toContain(command.token);
-    expect(JSON.parse(decryptV3(rows[0].encryptedPayload))).toMatchObject({
+    const keys = createDiscordDeploymentKeys(process.env);
+    expect(rows[0].encryptedPayload).toMatch(/^v4:/);
+    await expect(
+      keys.open('inbox', rows[0].encryptedPayload, discordInboxScope('123', '1')),
+    ).rejects.toMatchObject({ code: 'tampered' });
+    const opened = await keys.open(
+      'inbox',
+      rows[0].encryptedPayload,
+      discordInboxScope(rows[0].applicationId, rows[0].eventId),
+    );
+    expect(JSON.parse(opened)).toMatchObject({
       command: 'link',
       commandId: '431',
       registrationGeneration,
@@ -741,7 +769,13 @@ describe.each(['standalone', 'replica set'])('signed Discord ingress on %s', (to
     };
     await submit(envelope(click)).expect(200, { type: 5, data: { flags: 64 } });
     const row = await db.models.DiscordInbox.collection.findOne({ eventId: click.id });
-    expect(JSON.parse(decryptV3(row?.encryptedPayload))).toMatchObject({
+    if (!row) throw new Error('missing admission');
+    const opened = await createDiscordDeploymentKeys(process.env).open(
+      'inbox',
+      row.encryptedPayload,
+      discordInboxScope(row.applicationId, row.eventId),
+    );
+    expect(JSON.parse(opened)).toMatchObject({
       command: 'confirm',
       reference: click.data.custom_id,
     });
