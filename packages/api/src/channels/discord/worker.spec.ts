@@ -91,7 +91,7 @@ describe.each(['standalone', 'replica set'])(
         token: 'private-' + eventId,
         ...(command === 'ask' && {
           ask: { prompt: 'question', public: visible },
-          ...(visible && { askOwner: owner }),
+          ...(visible && { sender: owner }),
         }),
       };
       const payload = await encryptCredential(JSON.stringify(event));
@@ -158,7 +158,7 @@ describe.each(['standalone', 'replica set'])(
       request.mockResolvedValueOnce(Response.json({ id: '55' }));
       await work();
       expect(ask.generation.start).toHaveBeenCalledWith(
-        expect.objectContaining({ ask: { prompt: 'question', public: false }, askOwner: owner }),
+        expect.objectContaining({ ask: { prompt: 'question', public: false }, sender: owner }),
         owner.agentId,
         expect.any(Buffer),
       );

@@ -21,7 +21,7 @@ const captured: z.ZodType<AdmittedInteraction> = z.object({
   commandId: channelSnowflakeSchema.optional(),
   attachmentLimit: z.number().int().nonnegative().optional(),
   ask: z.object({ prompt: z.string().min(1).max(6000), public: z.boolean() }).optional(),
-  askOwner: ownerSchema.optional(),
+  sender: ownerSchema.optional(),
   reference: z
     .string()
     .regex(/^[A-Za-z0-9_-]{43}$/)
@@ -102,7 +102,7 @@ export function createDiscordCommandWorker(deps: {
         event = captured.parse(JSON.parse(await deps.decrypt(job.encryptedPayload)));
         if (job.stage === 'reply') {
           const saved = JSON.parse(await deps.decrypt(job.encryptedReply ?? ''));
-          if (saved.askOwner) event.askOwner = ownerSchema.parse(saved.askOwner);
+          if (saved.sender) event.sender = ownerSchema.parse(saved.sender);
           if (event.command === 'ask' && saved.generation)
             receipt = discordAskReceipt.parse(saved.generation);
           else {
@@ -146,7 +146,7 @@ export function createDiscordCommandWorker(deps: {
         if (!revokePublic && event.command === 'ask' && deps.ask) {
           const { generation, authorize, canUse, key, webBase } = deps.ask;
           const access = await authorize(event);
-          const owner = event.askOwner ?? access;
+          const owner = event.sender ?? access;
           if (
             !owner ||
             !access ||
@@ -177,7 +177,7 @@ export function createDiscordCommandWorker(deps: {
             try {
               result = {
                 generation: await generation.start(
-                  { ...event, askOwner: owner },
+                  { ...event, sender: owner },
                   access.agentId,
                   key(),
                 ),
@@ -193,7 +193,7 @@ export function createDiscordCommandWorker(deps: {
             }
             await deps.effects.prepare(
               job,
-              await deps.encrypt(JSON.stringify({ ...result, askOwner: owner })),
+              await deps.encrypt(JSON.stringify({ ...result, sender: owner })),
             );
             return true;
           } else if (receipt) {

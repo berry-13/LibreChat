@@ -6,7 +6,8 @@ const {
   createDiscordPersonalLinks,
   createDiscordProviderFactory,
   createDiscordAgentAccess,
-  createDiscordAskOwner,
+  createDiscordAskSender,
+  normalizeDiscordInteraction,
   createDiscordExecutionRuntime,
   GenerationJobManager,
   createProxyAwareFetch,
@@ -40,7 +41,13 @@ const common = {
 const access = createDiscordAgentAccess({ access: db, findUser: db.findUser });
 const bindings = createDiscordBindingStorage(mongoose);
 const consent = createDiscordConsentStorage(mongoose);
+/** The API's Discord Channels registration on the shared provider descriptor. */
+const descriptor = {
+  name: 'discord',
+  channels: { normalize: normalizeDiscordInteraction },
+};
 module.exports = {
+  descriptor,
   personal: createDiscordPersonalLinks({
     applications: createDiscordApplicationStorage(mongoose),
     guilds: createDiscordGuildStorage(mongoose),
@@ -63,7 +70,8 @@ module.exports = {
   }),
   ...createDiscordIngressRuntime({
     ...common,
-    askOwner: createDiscordAskOwner({ ...common, bindings, consent, canUse: access }),
+    channels: descriptor.channels,
+    sender: createDiscordAskSender({ ...common, bindings, consent, canUse: access }),
     readSettings,
     markFlushed: createDiscordAckMarker(mongoose),
     inbox: createDiscordInboxStorage.bind(null, mongoose),
