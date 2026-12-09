@@ -1,152 +1,248 @@
-# Prompt-cache hit rate: plan
+# Prompt-cache hit rate: plan (rev 2)
 
-Base: `origin/dev` at `ac2dbbb465` (2026-12-09), `@librechat/agents` 4.2.26 (`packages/api/package.json:124`). SDK paths below are `agents@4.2.26 src/...`. Hit rate means cache_read / all prompt tokens over 30 days on chat.librechat.ai. Gains are estimates unless a measurement is cited.
+Base: `origin/dev` at `ac2dbbb465` (2026-12-09), `@librechat/agents` 4.2.26 (`packages/api/package.json:124`). SDK paths are `agents@4.2.26 src/...`. Hit rate means cache_read / all prompt tokens over 30 days on chat.librechat.ai. Rev 2 folds in two independent reviews; [TRIAGE.md](TRIAGE.md) records each finding and where it went. Every gain below is a range with its assumptions, and every range is checked by a named measurement.
 
-## Findings that change the brief
+## What changed since rev 1
 
-1. **The default Anthropic TTL on dev is 1 hour, not 5 minutes.** The SDK default is `DEFAULT_PROMPT_CACHE_TTL = '1h'` (`agents@4.2.26 src/messages/cache.ts:34`). LibreChat sends a TTL only when one is configured (`packages/api/src/endpoints/anthropic/llm.ts:296-298`), and the parameter default is `undefined` (`packages/data-provider/src/schemas.ts:752`). One-hour writes are billed at 2x the input rate (`packages/data-schemas/src/methods/tx.ts:572`). So if production runs this SDK, its 31% write share is billed at 2x, not 1.25x. That cannot be checked from stored rows: `write1hTokens` is used in pricing (`packages/data-schemas/src/methods/transaction.ts:209`) but is not a field on the Transaction schema (`packages/data-schemas/src/schema/transaction.ts:54-56`), so it is never persisted.
-2. **A "plain" row means no cache tokens were recorded, not that none were reported.** `recordCollectedUsage` writes a structured row only if `cacheCreation > 0 || cacheRead > 0` (`packages/api/src/agents/usage.ts:1336`, `:1363`, and the cost twin at `:351`). A cache read of 0 is collapsed into the same value as a missing one by `|| 0` (`usage.ts:242`). Grok and gpt-4o-mini rows are therefore "0 or unreported". Google also drops a 0 at the source (`agents@4.2.26 src/llm/google/index.ts:238`).
-3. **Only Anthropic, OpenRouter and Bedrock get the per-turn text moved out of the system prompt.** For every other provider, `getPromptCacheProvider()` returns undefined (`agents@4.2.26 src/agents/AgentContext.ts:1647-1667`), so the move does not happen (`:1300-1302`). The per-turn text then sits in the system message, ahead of all history. That covers OpenAI, Azure, Google, Vertex, xAI, DeepSeek and every non-OpenRouter custom endpoint, and it is the main reason Gemini sits at 30-38%.
-4. **`stableContext` is off in production**, because nothing is set in yaml and the default is false (`packages/data-provider/src/config.ts:2294`). With it off, an agent whose instructions use `{{current_date}}` or `{{current_datetime}}` moves its whole prompt into the per-turn part (`packages/api/src/agents/initialize.ts:2866-2884`). Web search also adds a turn-start timestamp every turn (`api/server/services/ToolService.js:1091`).
+- **S1 is cut.** #17146 fixes the same cause on every provider, and S1 alone regresses the case where the per-turn text does not change between turns (it is byte-stable in the system string today and would start moving).
+- **M0 comes first: zero code, read-only queries on stored rows** ([appendix](#appendix-m0-queries)). Rev 1 said the paid TTL "cannot be checked from stored rows". It can: each prompt row stores `tokenValue` next to `inputTokens`, `writeTokens` and `readTokens` (`packages/data-schemas/src/methods/transaction.ts:241-258`), so the effective write multiplier is `(|tokenValue| - input*im - read*rm) / (write*im)`. 2.0 means all 1h writes, 1.25 means all 5m.
+- **A config-only 5m TTL trial runs before any TTL code.** `promptCacheTtl` is already an agent, preset and model-spec parameter (`packages/data-provider/src/schemas.ts:1459`, `parameterSettings.ts:477`), read at `packages/api/src/endpoints/anthropic/llm.ts:171` and forwarded at `:296-298`.
+- **New billing bug, B1.** Anthropic prices Sonnet 5.5 cache reads at $0.10/MTok, 0.05x input (live pricing page, checked 2026-12-09). `packages/data-schemas/src/methods/tx.ts:416-417` bills `read: 0.2`, so LibreChat debits users twice the real read price on Sonnet 5.5, its highest-volume cached model. Opus 5.5 (`:424`, $0.20), Fable 5.2 (`:430`, $0.20), Fable 5.1 (`:429`, $0.25), Sonnet 5 (`:415`, $0.20) and Haiku 5.5 (`:410`, $0.01) match the page.
+- **#15959 has changed shape.** Its head is now `2900f95df1` (+311, 9 files, mergeable): retention and `knownOpenAIParams` only. The `prompt_cache_key` code lives on the earlier head (`0544a13ff7`), and three bugs found there become requirements for O1b.
+- **Corrected facts.** OpenRouter already receives `user` (`packages/api/src/endpoints/custom/initialize.ts:306`, a known param at `openai/llm.ts:47`). Self-summarization reuses the agent's prefix rather than building its own (`agents@4.2.26 src/summarization/node.ts:1006-1031`, `:2473`). Pruning truncates as "a pure function of (content, cap)" (`src/messages/prune.ts:1228-1237`), so it rewrites a result once per tier change, not every turn. `repairStreamUsageMetadata` is at `src/llm/vertexai/index.ts:61-71` and swaps whole objects without dropping `input_token_details`. No `promptCache` block exists on the anthropic or bedrock endpoint schemas (`packages/data-provider/src/config.ts:3524-3532`, `:1096-1104`); only `endpoints.agents.promptCache.stableContext` exists (`:2294`).
 
 ## Why Anthropic writes 31% of prompt tokens
 
-The request order is tools, then system, then messages. Breakpoints are placed as follows:
-- the last static tool (`agents@4.2.26 src/messages/anthropicToolCache.ts:192-264`);
-- the stable system block and the conversation block (`AgentContext.ts:1749-1763`);
-- the last assistant message of the history (`AgentContext.ts:1634-1645`);
-- the tail (`cache.ts:531`).
+Layout and breakpoints are as in rev 1: the last static tool (`src/messages/anthropicToolCache.ts:192-264`), the stable and conversation system blocks (`src/agents/AgentContext.ts:1749-1763`), the last history assistant message (`:1634-1645`), and the tail (`src/messages/cache.ts:531`). The per-turn part (`additional_instructions`) is inserted just before the latest user message (`AgentContext.ts:1608-1631`). On the next turn it moves, so the previous user message, reply and tool results are written again.
 
-The tools and the stable system block are byte-stable. The writes come from the per-turn part, `additional_instructions`, which is inserted as a separate message just before the latest user message (`AgentContext.ts:1608-1631`). These sources feed it:
-- memory (`api/server/controllers/agents/client.js:2970-3010`);
-- RAG context (`client.js:2838-2845`);
-- the skills catalog (`packages/api/src/agents/skills.ts:824`);
-- the web-search time;
-- temporal agent instructions.
+It is non-empty far more often than rev 1 implied. Besides memory (`api/server/controllers/agents/client.js:2970-3010`), RAG (`:2838-2845`), the skills catalog (`packages/api/src/agents/skills.ts:824`), the web-search time (`api/server/services/ToolService.js:1091`) and temporal instructions (`packages/api/src/agents/initialize.ts:2866-2884`), it carries static text: the artifacts prompt (`initialize.ts:2905-2911`), the memory tool guard (`:2666`) and a system-prompt summary (`AgentContext.ts:1217-1224`). Any agent with artifacts on pays the moving-tail rewrite every turn.
 
-In turn N that part precedes user message N. In turn N+1 it moves to before user message N+1. User message N, the reply and its tool results therefore no longer follow the same bytes, so they are written a second time (inference from the layout).
+The causes, without a rank until M0 measures them:
+1. **Cold prefix per conversation.** Turn 1 writes everything. A 6-turn chat with a 6k tools-and-system prefix and 0.8k per turn writes about 20% even with perfect append-only caching. This is a floor that no change below removes, unless the prefix is byte-identical across conversations and users (user variables and per-user MCP tool sets break that).
+2. **The moving per-turn tail**, above. Fixed by #17146.
+3. **Signed thinking not replayed** after a Claude tool turn, 5-10k tokens rewritten (#17189).
+4. **Temporal text with `stableContext` off** (`config.ts:2294`, default false).
+5. **Model, thinking or effort changed mid-conversation**, regenerate, edit and branch. Caches are model-scoped.
+6. **Pruning tier changes**, minor (see above).
 
-The ranked causes:
-1. The per-turn part moving each turn, roughly 2x the new tokens written per turn. Claude Code moves nothing and writes 1.4%.
-2. Temporal instructions with `stableContext` off.
-3. Pruning that rewrites old tool results in place (`agents@4.2.26 src/messages/prune.ts:1237`).
-4. Subagents and summarization, each with its own prefix (`src/summarization/node.ts:2436-2457`).
-
-Expiry between turns is unlikely on a 1-hour TTL.
-
-The structural fix is to keep per-turn context in the history at the position where it was first sent. That is #17146 (below). Turning on `stableContext` covers only cause 2.
+Claude Code's 1.4% writes come mostly from long tool loops on one prefix. It is not a like-for-like target for short chats.
 
 ## Expected gain per provider
 
-| Provider (today) | Main lever | Target hit rate | Basis |
+Assumptions that apply to every row: the 30-day production mix stays the same; numbers are prompt-side only (output and thinking are billed at 5x input on Sonnet 5.5 and are untouched); "after" means M1, C0, #17149, #17189 and #17146 have landed.
+
+| Provider (today) | Levers | Expected after | Assumptions, and the measurement that falsifies it |
 |---|---|---|---|
-| Claude native (Sonnet 5.5 68%, writes 31%) | `stableContext` on, #17146, #17189, mixed TTL | 85-88%, writes about 10% | #17102: Sonnet 5.5 with tools and thinking 78.6% to 88.1%, zero misses |
-| Claude via OpenRouter (83%) | same series (OpenRouter is a cache provider already) | about 90% | same |
-| Bedrock Claude | same, plus TTL; same tail move (`AgentContext.ts:1300`) | as native | Bedrock tested offline only (#17102) |
-| GPT-6 luna (91-93%) | #15959 `prompt_cache_key` across conversations | 94-97% (Codex ceiling 99.3%) | key absent on dev; `user` only (`packages/api/src/endpoints/openai/initialize.ts:193`) |
-| openai/gpt-5 (30%) | diagnose first (O3) | 70%+ if routing is the cause | inference, see O3 |
-| Gemini 4 (30-38%) | per-turn text out of `systemInstruction` (S1), then #17146 | 60-75% | inference; implicit caching has no write fee, so this is pure saving |
-| DeepSeek (65-90%) | S1 (custom endpoints get no move today) | 90%+ | #17102 comment: DeepSeek V4 Pro on the integration build, 98-99% at turn start |
-| grok, gpt-4o-mini (not recorded) | M1, then judge | unknown | title and summary prompts are mostly under OpenAI's 1,024-token minimum, so 0 is expected (external) |
+| Claude native, Sonnet 5.5 (68% hits, 31% writes) | TTL trial, C0, #17189, #17146 | 75-84% hits, 15-25% writes | Floor is the cold prefix (cause 1). Falsified by M0 Q2: if turn-1 writes already make up most of the 31%, the ceiling is near 75%. The #17102 run (78.6% to 88.1%) is one synthetic multi-turn tool scenario, an upper bound only. |
+| Claude via OpenRouter (83%) | same series | 85-90% | Per-turn text is already moved; gain is from #17189, #17146 and TTL. OpenRouter Responses sends one top-level `cache_control` (`src/llm/openai/index.ts:2548-2555`), so mixed TTL cannot apply there. |
+| Bedrock Claude | same | as native | Tested offline only (#17102). Non-Claude models are clamped to 5m (`src/messages/cache.ts:118-126`). |
+| GPT-6 luna (91-93%) | O1b key, #17149 | 93-97% | Writes are paid on GPT-5.6 and GPT-6 (`tx.ts:446-454`), so `24h` retention has a cost. Falsified if O1b's per-user key shows no change in a 7-day split. |
+| openai/gpt-5 (30%) | diagnose only (O3) | unknown | Rev 1's routing theory lost its main support (`user` is sent). Openai/* on OpenRouter already uses a user-anchored layout (`AgentContext.ts:1530-1579`). M0 Q4 splits rows by endpoint first. |
+| Gemini 4 (30-38%) | C0, #17146 | 40-70% | Wide on purpose: implicit caching is best effort and needs a minimum prefix. No write fee, so every gain is pure saving. Measured after M1b, because misses are not recorded today. |
+| DeepSeek (65-90%) | #17146 | 85-95% | #17102 comment: 98-99% at turn start on the integration build. |
+| grok, gpt-4o-mini (not recorded) | M1 | measure only | Title and summary prompts are mostly under OpenAI's 1,024-token minimum, so 0 is expected. |
 
-**Anthropic cost.** Prompt-side cost relative to uncached is 0.1 x reads + w x writes + uncached. Today: 0.068 + 0.31w + 0.01, which is 0.70 at w = 2 (1-hour) or 0.47 at w = 1.25. The target is 0.087 + 0.10 x 1.4 (mixed) + 0.03, about 0.26. That is 45-63% less Claude prompt spend, depending on which TTL production really pays today.
+**Claude prompt cost**, relative to all-uncached, using Anthropic's real Sonnet 5.5 rates (read 0.05x, 5m write 1.25x, 1h write 2x): cost = 0.05 x hits + w x writes + uncached.
 
-## 1-hour TTL: when it pays, and the recommended default
+| State | Hits / writes | w | Cost | vs today at 2x | vs today at 1.25x |
+|---|---|---|---|---|---|
+| Today, if all 1h | 68 / 31 | 2.0 | 0.66 | 0 | |
+| Today, if all 5m | 68 / 31 | 1.25 | 0.43 | | 0 |
+| TTL to 5m on messages only | 66-68 / 31-33 | 1.3-1.4 | 0.44-0.50 | 24-33% less | no change (already 5m) |
+| Full series, 5m on messages | 75-84 / 15-25 | 1.3 | 0.25-0.37 | 44-63% less | 14-43% less |
 
-For each written token, 1-hour TTL costs 0.75x more than 5-minute. It saves 1.15x (a 1.25x rewrite instead of a 0.1x read) for every reuse that comes 5-60 minutes after the previous use. It pays off when such gaps occur at least 0.65 times per written token.
-- The tools and system prefix are small and reused across every turn and every conversation of an agent, so they clear that bar.
-- The newest turn's tail is reused at most once, on the next reply, and replies usually arrive within 5 minutes.
+The TTL row assumes 85-95% of written tokens sit on message breakpoints and most replies arrive within 5 minutes. M0 Q1 decides which column is real: if production already pays 1.25x, the TTL work is worth nothing and is dropped.
 
-Recommended default: **mixed, 1 hour on the tools and system breakpoints, 5 minutes on the message breakpoints.** Anthropic accepts longer-TTL breakpoints ahead of shorter ones (external: Anthropic docs). Before choosing, measure the gap between consecutive user messages per conversation from `messages.createdAt`, bucketed as under 5 minutes, 5-60 minutes and over 60 minutes. If more than about 40% of replies fall in 5-60 minutes, keep 1 hour on the messages too.
+**TTL break-even, corrected.** Rev 1 said the tail is reused at most once. Every message token stays in the prefix for all later turns, so one 5-60 minute pause rewrites the whole history under 5m. Compare, per written token: 1h costs 0.75 extra on the write and 0.75 extra on every rewrite after a gap over 60 minutes; it saves (1.25 - r) on every gap of 5-60 minutes after the token was written (r = 0.05 on Sonnet 5.5). 1h pays when `G(5-60) x 1.2 > 0.75 x (1 + G(>60))`, with G token-weighted over the remaining gaps. M0 Q3 computes both sides directly. In a 20-turn chat this flips at roughly 7% of gaps in 5-60 minutes, not 40%.
 
-The yaml shape extends the existing block rather than adding a new one:
+## PR split and order
 
-```yaml
-endpoints:
-  anthropic:            # also bedrock, and agents via endpoint resolution
-    promptCache:
-      ttl: 5m           # message breakpoints
-      prefixTtl: 1h     # tools and system breakpoints
-      models: { "claude-haiku*": { ttl: 5m, prefixTtl: 5m } }
+Each PR is under 1,500 lines and 40 files. Sizes are estimates except where a PR exists.
+
+| # | Repo | Change | Size | Success criterion |
+|---|---|---|---|---|
+| **M0** | none | Run the appendix queries on a read replica: paid write multiplier, writes by turn index, token-weighted reply gaps, openai/gpt-5 by endpoint, plain-row share, Sonnet 5.5 read overcharge. | 0 code | All six answered for 30 days; decides T0, A1/A2 and O3. |
+| **B1** | LibreChat | Sonnet 5.5 cache read 0.2 to 0.1 (`tx.ts:416-417`), one test pinning the rate against the published price. Fix through `/bugfix`, independent of the rest. | ~15 lines, 2 files | Spec asserts 0.1; Q6 sizes what was overcharged. |
+| **M1** | LibreChat | Structured row whenever the provider reports cache fields, 0 included: a presence bit from provider usage replaces the `> 0` gates (`packages/api/src/agents/usage.ts:351,1336,1363`), because the `Number(...) or 0` fallback already erased it (`:241-242`). Persist `write1hTokens` and `write12hTokens` (`schema/transaction.ts:54-56`). Title usage keeps cache fields: the mapping at `client.js:6223-6243` moves into a TS helper in `packages/api` (CJS stays wiring). Structured spend writes the zero-completion row like the plain path (`packages/api/src/agents/transactions.ts:307` vs `:358`), or Insights loses those calls (`packages/data-schemas/src/methods/insights.ts:719`). | ~350 lines, 8 files | A 0-hit grok row is structured with `readTokens: 0`; title rows carry cache tokens; Insights call counts unchanged on a replayed day; total cost unchanged. |
+| **M1b** | agents | Google: emit `cache_read: 0` whenever `usageMetadata` is present (Gemini omits `cachedContentTokenCount` on a miss), not only `!= null` (`src/llm/google/index.ts:238`). Vertex via `@langchain/google-common` 2.2.0 maps the field when present (`dist/utils/gemini.js:584`) but has the same omission. One live xAI probe. | ~60 lines | Gemini miss rows show 0 reads instead of plain rows. |
+| **T0** | config | 5m `promptCacheTtl` on a share of Claude agents or model specs for 7 days, the rest unchanged. Run only if Q1 shows 1h is paid. Concurrent, so not confounded by traffic mix. | 0 code | Effective write multiplier falls from about 2.0 to 1.25-1.4 and prompt cost per turn falls at least 15% with hit rate down under 3 points. Roll back by removing the parameter. |
+| **C0** | config | `stableContext: true`. It is one global yaml boolean (`packages/api/src/agents/promptCache.ts:11-13`), so this is a before/after comparison, not a canary. Expect a small move: memory, RAG, skills and the artifacts prompt still ride the tail, and a day rollover adds a run-date line (`packages/api/src/agents/run.ts:3035-3042`). Land after M1 so there is a baseline. | 0 code | Write share falls on agents with temporal instructions or web search; no hit-rate drop elsewhere over 7 days. |
+| **R1** | review | #17149 (Responses output replay, also an OpenAI lever), then #17189 (signed thinking). Also look at #17720 (file text moves every turn with `execute_code` plus `resendFiles`). | not ours | Writes per Claude tool turn fall by the thinking size in a replay. |
+| **R2** | review | #17146 with #17514 folded in: ask for a rebase, a 3-way split (schema and ledger, anchor, Send wiring), a cap on `contextAnchor` and `contextUpdates`, and `/api` wiring-only controller edits. #17147 stays on hold for agents#614. | not ours | Writes fall to 15-25% on Claude; Gemini hit rate rises with no regression on unchanged per-turn text. |
+| **A1** | agents | Separate TTLs for the tools and system breakpoints and for the message breakpoints; `conversationInstructions` takes the message TTL; clamp so a longer TTL never follows a shorter one (Anthropic and Bedrock reject that). Only if Q3 and T0 show mixed TTL beats both uniform settings. | ~250 lines | No request with a 5m breakpoint ahead of a 1h one; cost below both uniform T0 arms. |
+| **A2** | LibreChat | Expose A1 in yaml under `endpoints.agents.promptCache` beside `stableContext`, not a new per-endpoint block. Cover anthropic, bedrock, OpenRouter, custom `provider: anthropic` (`custom/initialize.ts:390`) and Vertex Claude (`anthropic/initialize.ts:33-52`). A per-request `promptCacheTtl` sets both TTLs, so a model rule cannot produce 5m before 1h. | ~400 lines, 9 files | Config test per provider; no 400 in a 1-day canary. |
+| **M2** | LibreChat | OpenRouter reports Claude writes without a TTL split, so `getOneHourCacheWrites` (`usage.ts:101-116`) bills them at the 5m rate while OpenRouter bills 1h at 2x. Attribute writes to the TTL the request sent. Confirm with one OpenRouter generation cost record first. | ~80 lines | Ledger matches the OpenRouter invoice for one sampled day within 2%. |
+| **O1a** | LibreChat | #15959 as it stands (`2900f95df1`): retention plus the `knownOpenAIParams` fix, first-party only. Add a model or api-version guard for Azure before `prompt_cache_retention` is sent, and say in the yaml docs that `24h` retention is billed. | +311 now, ~+60 more | Azure deployments on older api-versions get no new 400s. |
+| **O1b** | LibreChat | `prompt_cache_key` and scope, from `0544a13ff7`, rebased. Three required fixes: `conversation_instructions` (`run.ts:3186`) is `excluded` from the digest; the key is kept on self-summarization, which reuses the prefix; the scope digest includes `tenantId` (`shared` is per tenant, `user` is per tenant and user), and the user id is hashed. Confirm the key is serialized on the Responses path. | ~1,400 lines | Key stable across turns of one user, distinct across tenants; GPT-6 hit rate up 1-4 points in a 7-day split. |
+| **O3** | LibreChat | Code only if M0 Q4 and one wire capture show routing is the cause. | ~150 lines, conditional | |
+
+**Order.** M0 and B1 now, in parallel. Then M1 and M1b. Then T0 and C0 (T0 first if Q1 shows 2x writes, since it is the largest single saving that needs no code). R1 and R2 run alongside from day one, since they are someone else's queue. A1 and A2 only on T0 evidence. O1a is ready now; O1b after it. O3 only on evidence.
+
+## Risks
+
+- **Shared caches across users and tenants.** Anthropic caches by content per workspace, so every LibreChat user and tenant behind one API key shares them: a fast first token tells a user that someone else sent the same prefix. 1h TTL widens that window 12x. Low risk for identical agent prompts; real for prefixes that embed shared files or memory. The same holds for OpenAI keys, hence the tenant in O1b's digest. Keep the `user` default for `promptCacheScope`.
+- **Mixed TTL 400s.** Anthropic and Bedrock require non-increasing TTL from tools to system to messages; SDK marker budgeting can drop the conversation breakpoint (`AgentContext.ts:1384-1411`). A1 clamps and tests per provider.
+- **`stableContext` on**: the model reads the conversation's start date until a date event arrives (#16369).
+- **#17146 adds unbounded per-message fields**; ask for a cap before merge.
+- **M1 changes row shape.** Dashboards counting plain against structured rows shift; Insights call counts must not.
+- **B1 lowers what users are charged** for Sonnet 5.5 reads; no ledger rewrite of past rows is proposed (owner decision 1).
+- **`24h` OpenAI retention is billed**; O1a keeps it an administrator setting only, as #15959 already strips it from author parameters.
+
+## Cost impact
+
+- Claude: 44-63% less prompt spend after the full series if production pays 1h writes today, 14-43% if it pays 5m (table above). T0 alone: 24-33% less, or nothing, depending on Q1.
+- B1: users' Sonnet 5.5 read charges halve; deployment cost unchanged. M2 corrects an under-charge on OpenRouter Claude writes.
+- Gemini and DeepSeek: pure saving on any hit-rate gain. OpenAI: small on GPT-6; gateway outcome unknown until O3.
+- State total-spend impact once M0 gives the output share; prompt spend is not the whole bill.
+
+## Owner decisions
+
+1. **B1 scope.** Recommend: fix the rate now as a standalone bugfix, no rewrite of historical transactions; report the Q6 total so a goodwill credit can be decided separately.
+2. **Who runs M0, where.** Recommend: the owner runs the appendix on a read replica or analytics secondary with `allowDiskUse`, 30-day window, and shares only the aggregates.
+3. **T0 vehicle.** Recommend: 5m on a share of Claude agents or model specs (concurrent arms), not a global default change; skip T0 entirely if Q1 shows 1.25x.
+4. **C0 on chat.librechat.ai.** Recommend: turn it on after M1 lands, as a before/after with same-weekday windows, accepting start-date semantics.
+5. **#17146 path.** Recommend: ask the author for the 3-way split and the cap with a two-week window; take it over only if that stalls, since it is the core of the Claude and Gemini gain.
+
+## Appendix: M0 queries
+
+Read-only `mongosh` aggregations, not run against any production database. Run on a secondary (`db.getMongo().setReadPref('secondary')`), MongoDB 5.0 or later (`$setWindowFields`, `$dateTrunc`). Transaction token fields are stored signed, so every query uses `$abs`. Rates are LibreChat's own (`tx.ts` at `ac2dbbb465`), because `tokenValue` was computed with them.
+
+```js
+const since = new Date(Date.now() - 30 * 864e5);
+db.getMongo().setReadPref('secondary');
 ```
 
-Precedence, highest first: a per-conversation, preset or agent `promptCacheTtl` (`packages/data-provider/src/schemas.ts:1459`), then a yaml model match, then yaml, then the SDK default. Bedrock already clamps the TTL to 5 minutes for non-Claude models (`agents@4.2.26 src/messages/cache.ts:118-126`).
+**Q1. Which TTL does production pay?** Effective write multiplier per model and week; `share1h` = (factor - 1.25) / 0.75. OpenRouter rows (model `anthropic/...`) priced through `endpointTokenConfig` and Haiku 5.5 (long-context tier) are excluded; group by model shows the route.
 
-## Stable-context PRs (#17102, by Shabonasar)
+```js
+const rates = [ // first match wins
+  { re: 'claude-sonnet-5[-.]5', im: 2, rm: 0.2 },
+  { re: 'claude-opus-5[-.]5', im: 4, rm: 0.2 },
+  { re: 'claude-fable-5-2', im: 8, rm: 0.2 },
+  { re: 'claude-sonnet-5', im: 2, rm: 0.2 },
+];
+const branches = rates.map((r) => ({
+  case: { $regexMatch: { input: '$model', regex: r.re } },
+  then: { im: r.im, rm: r.rm },
+}));
+db.transactions.aggregate([
+  { $match: { createdAt: { $gte: since }, tokenType: 'prompt', writeTokens: { $nin: [0, null] },
+      model: { $regex: 'claude', $not: /^anthropic\// } } },
+  { $set: { r: { $switch: { branches, default: null } }, w: { $abs: '$writeTokens' } } },
+  { $match: { r: { $ne: null } } },
+  { $set: { f: { $divide: [
+      { $subtract: [{ $abs: '$tokenValue' }, { $add: [
+        { $multiply: [{ $abs: { $ifNull: ['$inputTokens', 0] } }, '$r.im'] },
+        { $multiply: [{ $abs: { $ifNull: ['$readTokens', 0] } }, '$r.rm'] } ] }] },
+      { $multiply: ['$w', '$r.im'] } ] } } },
+  { $group: { _id: { model: '$model', week: { $dateTrunc: { date: '$createdAt', unit: 'week' } } },
+      rows: { $sum: 1 }, writeTokens: { $sum: '$w' }, fw: { $sum: { $multiply: ['$f', '$w'] } },
+      rows1h: { $sum: { $cond: [{ $gte: ['$f', 1.9] }, 1, 0] } },
+      rows5m: { $sum: { $cond: [{ $lte: ['$f', 1.35] }, 1, 0] } } } },
+  { $set: { factor: { $divide: ['$fw', '$writeTokens'] } } },
+  { $set: { share1h: { $divide: [{ $subtract: ['$factor', 1.25] }, 0.75] } } },
+  { $sort: { '_id.model': 1, '_id.week': 1 } },
+], { allowDiskUse: true });
+```
 
-The `stableContext` setting has landed (#19353; `packages/api/src/agents/promptCache.ts:11`). The SDK half has also merged (agents#781, #780, #786, #783, #772). The open LibreChat PRs below all conflict with dev today.
+**Q2. Writes by turn index, conversation depth, model switches.** A turn is all message-context prompt rows sharing a `messageId`.
 
-| PR | What it fixes | Verdict |
-|---|---|---|
-| #17146, +4354, 53 files | per-turn context sampled at Send and stored as a delta on the user message; system prompt frozen per segment; fixes cause 1 above on every provider | **Build on it.** It is the core of the Anthropic and Gemini gain. Review it, and ask for a rebase plus a 3-way split (schema and ledger, anchor, Send wiring) and a cap on `contextAnchor` and `contextUpdates` size. Its controller edits in `api/` need checking against the `/api` wiring-only rule. |
-| #17514, +24 net | passes the conversation block even when it is empty, so the summary stays in place after compaction | Fold it into #17146 as one commit. |
-| #17189, own delta +1206 (+729 from #17149) | stores and replays signed thinking, so 5-10k tokens are not rewritten after each Claude tool turn | **Review first.** It is independent of #17146, needs no SDK release, and has the clearest measured gain. Land #17149 before it. |
-| #17147, +2771 own | fixed tool set per segment, with a `call_tool` dispatcher | **Hold** until agents#614 merges. |
-| #15959 (ours) | OpenAI `prompt_cache_key` | Orthogonal, but its key digest hashes `instructions` and tools, and #17146 changes those. Re-check the digest when #17146 lands. |
+```js
+const tok = (f) => ({ $abs: { $ifNull: [f, 0] } });
+db.transactions.aggregate([
+  { $match: { createdAt: { $gte: since }, tokenType: 'prompt', context: 'message',
+      model: /claude/, conversationId: { $type: 'string' } } },
+  { $group: { _id: { c: '$conversationId', m: '$messageId' }, at: { $min: '$createdAt' },
+      model: { $first: '$model' },
+      input: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$inputTokens', null] }, null] },
+        { $abs: '$rawAmount' }, tok('$inputTokens')] } },
+      write: { $sum: tok('$writeTokens') }, read: { $sum: tok('$readTokens') } } },
+  { $setWindowFields: { partitionBy: '$_id.c', sortBy: { at: 1 }, output: {
+      turn: { $documentNumber: {} },
+      depth: { $count: {}, window: { documents: ['unbounded', 'unbounded'] } },
+      models: { $addToSet: '$model', window: { documents: ['unbounded', 'unbounded'] } } } } },
+  { $set: { total: { $add: ['$input', '$write', '$read'] },
+      bucket: { $switch: { branches: [
+        { case: { $eq: ['$turn', 1] }, then: '01' }, { case: { $eq: ['$turn', 2] }, then: '02' },
+        { case: { $lte: ['$turn', 5] }, then: '03-05' }, { case: { $lte: ['$turn', 10] }, then: '06-10' },
+        { case: { $lte: ['$turn', 20] }, then: '11-20' } ], default: '21+' } } } },
+  { $facet: {
+      byTurn: [ { $group: { _id: '$bucket', turns: { $sum: 1 }, total: { $sum: '$total' },
+          write: { $sum: '$write' }, read: { $sum: '$read' } } },
+        { $set: { writeShare: { $divide: ['$write', '$total'] },
+          hit: { $divide: ['$read', '$total'] } } }, { $sort: { _id: 1 } } ],
+      depth: [ { $match: { turn: 1 } }, { $group: { _id: { $min: ['$depth', 21] }, conversations: { $sum: 1 } } },
+        { $sort: { _id: 1 } } ],
+      modelSwitch: [ { $match: { turn: 1 } }, { $group: { _id: { $gt: [{ $size: '$models' }, 1] },
+          conversations: { $sum: 1 } } } ] } },
+], { allowDiskUse: true });
+```
 
-None of the series covers four things: per-turn text for non-cache providers (S1), TTL policy (A1), Gemini, or measurement (M1). That is what this plan adds.
+Read `byTurn`: the turn-1 write total over the overall write total is the cold-prefix share of the 31%.
 
-## OpenAI
+**Q3. Token-weighted reply gaps, Claude conversations.** For each user message, the gap from the previous message's last update and the tokens already in the prefix. Branches (regenerate, edit) are linearized by time, an approximation. Decision for message breakpoints: 1h pays if `p5_60 * (1.25 - r) > 0.75 * (written + p60)`, with r = 0.05 on Sonnet 5.5.
 
-**What #15959 contains** (the owner's PR, being rebased elsewhere): +4692/-80, 26 files.
-- A deterministic `prompt_cache_key`, hashed from the finished `AgentInputs` with every field either hashed or excluded for a stated reason.
-- The key is scoped per user by default; `promptCacheScope: shared` is opt-in.
-- `promptCacheRetention`, which sends `prompt_cache_retention`.
-- A `knownOpenAIParams` fix.
-- It is gated to first-party OpenAI and Azure, so gateways and custom endpoints are untouched.
+```js
+db.messages.aggregate([
+  { $match: { createdAt: { $gte: since } } },
+  { $setWindowFields: { partitionBy: '$conversationId', sortBy: { createdAt: 1 }, output: {
+      prevAt: { $shift: { output: { $ifNull: ['$updatedAt', '$createdAt'] }, by: -1 } },
+      prefix: { $sum: { $ifNull: ['$tokenCount', 0] }, window: { documents: ['unbounded', -1] } } } } },
+  { $set: { gapMin: { $cond: [{ $and: ['$isCreatedByUser', { $ne: ['$prevAt', null] }] },
+      { $divide: [{ $subtract: ['$createdAt', '$prevAt'] }, 60000] }, null] } } },
+  { $group: { _id: '$conversationId', written: { $sum: { $ifNull: ['$tokenCount', 0] } },
+      gaps: { $sum: { $cond: [{ $ne: ['$gapMin', null] }, 1, 0] } },
+      g5_60: { $sum: { $cond: [{ $and: [{ $gte: ['$gapMin', 5] }, { $lt: ['$gapMin', 60] }] }, 1, 0] } },
+      p_lt5: { $sum: { $cond: [{ $and: [{ $ne: ['$gapMin', null] }, { $lt: ['$gapMin', 5] }] }, '$prefix', 0] } },
+      p5_60: { $sum: { $cond: [{ $and: [{ $gte: ['$gapMin', 5] }, { $lt: ['$gapMin', 60] }] }, '$prefix', 0] } },
+      p60: { $sum: { $cond: [{ $gte: ['$gapMin', 60] }, '$prefix', 0] } } } },
+  { $lookup: { from: 'transactions', let: { c: '$_id' }, as: 'claude', pipeline: [
+      { $match: { $expr: { $eq: ['$conversationId', '$$c'] }, model: /claude/ } },
+      { $limit: 1 }, { $project: { _id: 1 } } ] } },
+  { $match: { 'claude.0': { $exists: true } } },
+  { $group: { _id: null, conversations: { $sum: 1 }, gaps: { $sum: '$gaps' }, g5_60: { $sum: '$g5_60' },
+      written: { $sum: '$written' }, p_lt5: { $sum: '$p_lt5' }, p5_60: { $sum: '$p5_60' }, p60: { $sum: '$p60' } } },
+], { allowDiskUse: true });
+```
 
-At 4692 lines it is over the 1,500-line threshold, so it should be split (O1a, O1b below). The rebase must re-check `llm.ts:1245-1289` (`firstPartyEndpoint`, new on dev) and the Responses path:
-- GPT-6 and gpt-5.6 default to the Responses API (`llm.ts:178,1256-1264`; `packages/data-provider/src/file-config.ts:254`).
-- Everything else uses Chat Completions.
-- Nobody sets `previous_response_id`, so history is replayed in full and caching relies on the prefix alone.
+**Q4. openai/gpt-5 by endpoint.** Transactions carry no endpoint; the response message does.
 
-**What OpenAI needs beyond #15959:**
-- **S1:** per-turn text out of the system message for OpenAI and Azure, because the key cannot help when the prefix changes in its first block.
-- **Key on Responses:** confirm the key is emitted on the Responses serializer, not only on Chat Completions.
-- **O3:** a gateway story.
+```js
+db.transactions.aggregate([
+  { $match: { createdAt: { $gte: since }, tokenType: 'prompt', model: /^(openai\/)?gpt-5$/ } },
+  { $lookup: { from: 'messages', localField: 'messageId', foreignField: 'messageId', as: 'msg',
+      pipeline: [{ $project: { endpoint: 1 } }] } },
+  { $group: { _id: { model: '$model', endpoint: { $first: '$msg.endpoint' } }, rows: { $sum: 1 },
+      plainRows: { $sum: { $cond: [{ $eq: [{ $ifNull: ['$readTokens', null] }, null] }, 1, 0] } },
+      prompt: { $sum: { $abs: '$rawAmount' } }, read: { $sum: { $abs: { $ifNull: ['$readTokens', 0] } } },
+      write: { $sum: { $abs: { $ifNull: ['$writeTokens', 0] } } } } },
+  { $set: { hit: { $divide: ['$read', '$prompt'] } } },
+], { allowDiskUse: true });
+```
 
-**Why openai/gpt-5 sits at 30%** (inference, to be confirmed by O3). The slash id is the OpenRouter form. OpenRouter endpoints default to `promptCache: true` (`packages/api/src/endpoints/openai/config.ts:24`), so the per-turn text is already moved. But LibreChat sends no provider routing and no `user` or cache key to OpenRouter (no `order` or `user` in `packages/api/src/endpoints/custom/initialize.ts`). OpenRouter can spread one conversation across OpenAI and Azure upstreams, which do not share caches.
+**Q5. Plain-row share and zero-output turns**, per model and context.
 
-**O3 steps:**
-1. Group the gpt-5 rows by endpoint.
-2. If they are OpenRouter, send the user id as `user` (OpenRouter uses it for sticky routing; external) and test pinning the upstream provider.
+```js
+db.transactions.aggregate([
+  { $match: { createdAt: { $gte: since }, tokenType: { $in: ['prompt', 'completion'] } } },
+  { $group: { _id: { model: '$model', context: '$context' },
+      promptRows: { $sum: { $cond: [{ $eq: ['$tokenType', 'prompt'] }, 1, 0] } },
+      plainPromptRows: { $sum: { $cond: [{ $and: [{ $eq: ['$tokenType', 'prompt'] },
+        { $eq: [{ $ifNull: ['$readTokens', null] }, null] }] }, 1, 0] } },
+      zeroCompletionRows: { $sum: { $cond: [{ $and: [{ $eq: ['$tokenType', 'completion'] },
+        { $eq: ['$rawAmount', 0] }] }, 1, 0] } } } },
+  { $sort: { promptRows: -1 } }, { $limit: 60 },
+], { allowDiskUse: true });
+```
 
-## Gemini and Vertex
+**Q6. Sonnet 5.5 read overcharge (B1).** Credits are $1 per 1,000,000; the overcharge is 0.1 credit per read token.
 
-**Why implicit caching misses.** The system prompt is sent as `systemInstruction` (`agents@4.2.26 src/llm/google/index.ts:308-322`), and every per-turn source above is joined into it (`AgentContext.ts:1794-1797`). One changed byte there invalidates the whole prefix. Implicit caching also needs a minimum prefix (1,024 tokens on Flash, 2,048-4,096 on Pro in the 2.5 generation; external, so check the Gemini 4 values) and requests close together in time. S1 plus #17146 address the first cause; the other two are properties of the API.
-
-**Explicit context caching** (`cachedContents`) is not worth it now:
-- The SDK can forward `cachedContent` (`src/llm/google/transport.ts:63-74`), but nothing creates or refreshes caches.
-- LibreChat blocks the parameter for Gemini 4 Neon and Hydrogen, which are implicit-only (`packages/api/src/endpoints/google/llm.ts:69,77-78`).
-- It adds per-hour storage cost, a create and refresh lifecycle, invalidation on every tool or instruction change, and a rule that tools and the system instruction must live inside the cache.
-
-Revisit it only for very large, fixed agent prompts after S1.
-
-**Measurement gap.** Vertex goes through `@langchain/google-common`, and `repairStreamUsageMetadata` (`agents@4.2.26 src/llm/vertexai/index.ts:67-76`) may drop `input_token_details`. Not verified; M1b checks it.
-
-## PR split
-
-Each PR is under 1,500 lines and 40 files. The order is measurement first, so every later PR can be judged.
-
-| # | Repo | Change | Size (est.) |
-|---|---|---|---|
-| M1 | LibreChat | Write a structured row whenever the provider reports cache fields, 0 included, by replacing the `> 0` gate at `usage.ts:351,1336,1363`. Persist `write1hTokens` and `write12hTokens` on the Transaction schema. Total cost is unchanged. | ~200 lines, 6 files |
-| M1b | agents | Google emits `cache_read` when `cachedContentTokenCount != null` (`google/index.ts:238`). Confirm the xAI and Vertex usage mapping with one live probe each, and fix if needed. | ~60 lines |
-| C0 | config only | Turn on `stableContext: true` on chat.librechat.ai for a canary week; compare hit rate and writes per provider. | 0 code |
-| O1a | LibreChat | From #15959: `knownOpenAIParams` fix plus `promptCacheRetention`. | ~400 lines |
-| O1b | LibreChat | From #15959: `prompt_cache_key` and scope, unit tests, Responses-path check. The e2e specs go in O1c if needed. | ~1,400 lines |
-| S1 | agents, then a LibreChat bump | Move the per-turn text behind the history for OpenAI, Azure, Google, Vertex, xAI and custom endpoints when LibreChat asks for it. LibreChat asks only under `stableContext`, so default requests stay byte-identical. | ~300 lines SDK, ~50 LibreChat |
-| A1 | agents | Separate TTLs for the tools and system breakpoints and for the message breakpoints. | ~250 lines |
-| A2 | LibreChat | `promptCache.ttl`, `prefixTtl` and per-model overrides in yaml for anthropic and bedrock (`config.ts`, `anthropic/llm.ts:296`, the bedrock twin, `librechat.example.yaml`). | ~350 lines, ~8 files |
-| O3 | LibreChat | Send `user` (and an optional upstream pin) on OpenRouter, if the diagnosis confirms routing is the cause. | ~150 lines |
-| R | review only | #17149 then #17189; #17146 split with #17514 folded in; #17147 after agents#614. | not ours |
-
-## Risks and cost impact
-
-- **`stableContext` on:** the model sees the conversation's start date, and a date change arrives as an event (#16369). Long conversations read a stale "today" until that event. Trial it on a canary first.
-- **S1 changes the message order** for providers that never had a moved tail. Possible model behaviour shift, hence the `stableContext` gate and the canary.
-- **#17146 adds unbounded per-message fields** (the issue's own limitation). Ask for a cap before merging.
-- **Mixed TTL needs the gap data.** If reply gaps are long, 5-minute message caches miss more often. The yaml lets the owner keep 1 hour everywhere.
-- **`promptCacheScope: shared`** lets one user infer from a cache hit that another user sent a prompt. Keep the default `user`.
-- **M1 changes row shape, not cost.** Read and write multipliers only apply to non-zero counts. Any dashboard that counts plain against structured rows will shift.
-- **Cost impact:** Claude prompt spend falls 45-63% (see above). Gemini and DeepSeek savings are pure, because implicit caching charges no writes. On OpenAI, the extra hit rate is small on GPT-6, and the gateway outcome depends on O3.
+```js
+db.transactions.aggregate([
+  { $match: { createdAt: { $gte: since }, tokenType: 'prompt',
+      model: { $regex: 'claude-sonnet-5[-.]5', $not: /^anthropic\// },
+      readTokens: { $nin: [0, null] } } },
+  { $group: { _id: '$model', readTokens: { $sum: { $abs: '$readTokens' } } } },
+  { $set: { overchargedUsd: { $divide: [{ $multiply: ['$readTokens', 0.1] }, 1e6] } } },
+]);
+```
