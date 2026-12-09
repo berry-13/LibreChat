@@ -1,152 +1,103 @@
-# Discord Channels: one final version in eight links
+# Discord Channels: Lia's review and v2 Stage 1 on top of dev
 
-Status: design for review (phase 2). Nothing here is opened as a PR yet.
+Status: design for review (phase 2). Nothing is pushed except this file; no PR is opened.
 
-Phase 1 (25 PRs, GitHub stack 19226) and v2 Stage 1 (12 PRs, stack 19669) are replayed onto
-current `dev` (`989cce3652`, which already carries #19224 and C1 #19715), Lia's review of
-#19224 is applied once on the combined code, and the final tree is cut into eight links along
-seams a reviewer recognises. Every file lands in exactly one link at its final state; only
-wiring and index files grow link by link. The top link's tree is byte-identical to the
-integration branch `wip/discord-unified-integration`, so nothing was lost or rewritten in the
-split.
+Phase 1 is merged: the 25 links of stack 19226 landed on `dev` as squash commits
+`954524179b` (#19225) to `50e629ee63` (#19403), after #19224 and C1 #19715. What is left is
+v2 Stage 1 (stack 19669, 12 PRs, still based on the old phase 1 branches) and Lia's review of
+#19224, which now becomes follow-up work on `dev`. This plan folds both into five stacked PRs.
 
-Authorship stays Marco Beretta (`81851188+berry-13@users.noreply.github.com`) on every commit.
+Ground checked on 2026-12-09:
 
-| # | Branch (on `berry-13/LibreChat`) | Base | Files | Lines (+/-) | of which tests |
-|---|---|---|---|---|---|
-| 1 | `refactor/discord-unified-contracts` | `dev` | 32 | +1,205 / -38 | 444 |
-| 2 | `feat/discord-unified-storage` | 1 | 36 | +6,571 / -13 | 3,037 |
-| 3 | `feat/discord-unified-management` | 2 | 25 | +5,810 / -6 | 3,102 |
-| 4 | `feat/discord-unified-ingress` | 3 | 27 | +3,460 / -25 | 1,512 |
-| 5 | `feat/discord-unified-delivery` | 4 | 14 | +1,610 / -9 | 782 |
-| 6 | `feat/discord-unified-linking` | 5 | 47 | +6,987 / -443 | 4,627 |
-| 7 | `feat/discord-unified-settings-ui` | 6 | 31 | +2,626 / -14 | 1,319 |
-| 8 | `feat/discord-unified-deployment` | 7 | 7 | +513 / 0 | 349 |
+- `dev` at `50e629ee63` equals the phase 1 code the v2 stack was built on, plus two later
+  fixes (#19341's generated attachments in `/ask` replies, a Discord application settings
+  tweak) and one unrelated commit. Rebasing the 46 v2 commits, Lia's changes and one test fix
+  onto `dev` applied with no conflict: 48 commits, 118 files, +11,597 / -1,278
+  (local `wip/discord-v2-on-dev`, not pushed).
+- On that state every touched workspace type-checks (`bun check`: data-provider, data-schemas,
+  api, channel-gateway, client) and the related Jest suites pass: data-provider 906,
+  data-schemas 150 (storage specs on standalone and replica-set Mongo), api 532, gateway 5,
+  client 260, `api/` 33.
+- Authorship stays Marco Beretta on every commit.
 
-Three links are well above the 1,500-line guideline. Roughly half of each is the test suite
-that is its acceptance evidence (storage specs on standalone and replica-set Mongo, the Discord
-REST client contract, the end-to-end ingress spec); the reviewable code is 800 to 3,500 lines
-per link. Splitting further would separate code from the tests that prove it.
+| # | Branch | Base | Carries | Size (lines, of which tests) |
+|---|---|---|---|---|
+| 1 | `refactor/discord-channels-descriptor` | `dev` | Lia's review of #19258, linked sender | about 450, 200 |
+| 2 | `feat/discord-operations-hardening` | 1 | #19655, #19656, #19657, #19662 | about 3,240, 1,715 |
+| 3 | `feat/channel-provider-links` | 2 | #19660, #19661 with Lia's #19661 point, #19663 | about 4,070, 2,105 |
+| 4 | `feat/discord-verified-linking` | 3 | #19664, #19665, #19666, #19671 | about 4,480, 2,440 |
+| 5 | `feat/discord-verified-linking-ui` | 4 | #19667 | about 830, 530 |
+
+Sizes are the v2 PRs' own diffs; the folded versions differ by the Lia changes only.
 
 ---
 
-## 1. Provider contracts and registration
+## 1. Register Discord through the Channels descriptor
 
-**Scope.** Wire types and config only: provider-scoped channel identities (Slack identities can
-no longer carry a Discord application or guild and the reverse), the `channels.discord` config
-block with the operator policy, Discord management and link types, provider link contracts
-(`ChannelLinkProvider`, summary and page shapes), data-provider endpoints, data services and
-query keys, and the channel-level storage changes that scope consent and response storage by
-provider (`channelIdentity`, `channelProvider`, `channelScope`, `responseScope`).
+**Scope.** Lia's points on the code that is already on `dev`:
 
-**Registration.** `packages/api/src/channels/registry.ts` defines the API-local Channels
-capability (`ApiChannels`, with an optional typed `links` member) and
-`ApiChannelRegistration`, which is C1's `ProviderDescriptor<Name, never, Channels>`. No second
-registry: the shared descriptor in data-provider is unchanged.
+- `packages/api/src/channels/registry.ts`: the API-local Channels capability (`ApiChannels`,
+  with an optional typed `links` member) and `ApiChannelRegistration`, which is C1's
+  `ProviderDescriptor<Name, never, Channels>`. No second registry; the shared descriptor is
+  unchanged.
+- `api/server/services/DiscordControl.js` composes `{ name: 'discord', channels: { normalize } }`
+  and passes its channels to `createDiscordIngressRuntime` (wiring only).
+- `packages/api/src/channels/discord/control.ts` checks the service token (refusing the Slack
+  token), body size, timestamp skew, the application's key, the Ed25519 signature and the
+  application id, answers `PING`, and only then strips the reply token and calls
+  `channels.normalize(payload, applicationId)`. `normalize.ts` maps `/link`, `/status` and
+  `/ask` (#19341) to one `DiscordCommand`; it never receives the reply token, credentials or an
+  execution host. Control attaches the token and hands the command to the existing inbox
+  admission. The gateway's raw signed relay, ACK marker and worker settlement are untouched.
+- `createDiscordAskOwner` becomes `createDiscordAskSender`: the trigger principal is the user
+  the active consent names, so Discord runs as the linked sender, never an Automation owner.
 
-**Folds.** #19225, #19228, the contract halves of #19242 #19246 #19251 #19252 #19344 and #19660.
+**Tests.** `normalizes only verified payloads and never hands the normalizer the reply token`
+(forged signature, Slack token, application mismatch never reach the normalizer); the existing
+signature, tenant and sender denial, duplicate delivery and uncertain ACK specs stay green.
 
-**Not here on purpose.** The browser consent and personal-link unions in
-`types/channelIdentity.ts` ship with link 6, together with the client that renders them, so
-every link type-checks with the client it ships beside.
+**Work.** The Lia commit was written on top of v2; this link back-ports it to the pre-v2
+`control.ts` (no telemetry, no code button or modal yet). Links 2 and 4 then extend the same
+normalizer instead of the old inline parse.
 
-## 2. Storage and data model
+## 2. Harden Discord operations
 
-**Scope.** `packages/data-schemas`: the Discord application registry with fenced publication,
-guild installations, destination bindings, install flow and browser-session state, interaction
-inbox and admissions, ordered effects, destination-scoped consent, identity proofs, the agent
-binding directory, webhook pause and the `$currentDate` database clock; batched revision-guarded erasure; the
-paginated link storage `identity.ts` reads (`page`, `tally`, `revokeAll`).
+**Scope.** #19655 decision logs and Prometheus metrics (kept at the relay and in control, as
+Lia asked), #19656 HKDF-derived keys (`v4:` values, `v3:` read with `CREDS_KEY_PREVIOUS`),
+#19657 batched revision-guarded erasure, #19662 per-principal management rate limits and the
+provider metadata cache. One theme: operating the merged integration safely. #19655's control
+changes are re-expressed on top of link 1 (the decision's command comes from the normalizer's
+result).
 
-**What changed from v1/v2.** Phase 1 collection names stay and v2 fields are added in place
-(owner decision). No transactions, no pipeline updates, no `$$NOW`: every write is a
-single-document CAS, so standalone, replica set and DocumentDB behave the same
-(`documentdb.spec.ts` pins the operators).
+## 3. Provider-grouped channel links
 
-**Folds.** #19230 #19239 #19240 #19256 #19257 #19325 #19657 #19664, the storage halves of
-#19246 #19251 #19252 #19344 #19660.
-
-## 3. Applications, installations and bindings (management API)
-
-**Scope.** The Discord REST client (application, bot and guild verification; a 429 is a typed
-`rate_limited` failure, the bucket pacer is Stage 2), the HKDF key hierarchy (`v4:` values, `v3:` read with `CREDS_KEY_PREVIOUS`), the slash
-command manifest and guild registration, the management service and its HTTP handlers (apps,
-OAuth guild install bound to the browser session and OpenID, installations, bindings,
-per-agent binding directory, command registration), per-principal management rate limits and
-the provider metadata cache. CJS: `DiscordManagement.js`, `DiscordLimits.js`,
-`routes/discord.js` (management routes only), mounted from `routes/channels.js`. RUM privacy
-strips request and response bodies on the credential routes this link adds.
-
-**Folds.** #19242 #19246 #19249 #19251 #19252 #19263 #19344 #19656 #19662 #19665.
-
-## 4. Signed ingress and control
-
-**Scope.** The gateway's raw signed relay (`packages/channel-gateway/src/discord`), the API
-control handlers, the normalizer, the ingress runtime that admits into the inbox, the signed
-component ids and the linking modal, decision telemetry and Prometheus metrics.
-
-**Lia's review, #19258.** `DiscordControl.js` composes the API-local Discord registration
-`{ name: 'discord', channels: { normalize } }` and passes its channels to
-`createDiscordIngressRuntime`. `control.ts` checks the service token (and refuses the Slack
-token), body size, timestamp skew, the application's public key, the Ed25519 signature and
-the application id, answers `PING`, and only then strips the reply token and calls
-`channels.normalize(payload, applicationId)`. The normalizer (`normalize.ts`) maps link,
-status, ask (#19341), the code button and the PIN modal (#19671) to one `DiscordCommand`; it
-never receives the reply token, credentials or an execution host. Control attaches the token
-and hands the command to the existing inbox submission. The gateway's relay, ACK marker and
-worker settlement are untouched, and #19655's metrics stay at the relay.
-
-**Folds.** #19258 #19655, the ingress halves of #19331 #19341 #19666 #19671.
-
-## 5. Commands, execution and delivery
-
-**Scope.** The worker that drains the inbox, command authority, `/status` and `/link` replies,
-`/ask` through the agent trigger service with throttled private or public delivery, memory
-opt-out for Discord asks (`resume.js`, `routes/agents/index.js` call one helper), webhook
-delivery with rate-limit telemetry. CJS adds `/control/work` and the execution runtime.
-
-**Lia's review.** Discord runs as the linked sender: `createDiscordAskOwner` is renamed
-`createDiscordAskSender`, and the trigger envelope's principal is the user the active consent
-names, never an Automation owner.
-
-**Folds.** #19331 #19341, the worker halves of #19655 #19656 #19671.
-
-## 6. Account linking
-
-**Scope.** Browser consent for a `/link` ticket, the OAuth identify proof (PKCE, session-bound,
-`oauthUser.id === actorId`, token discarded), the mutual-proof PIN fallback, personal Discord
-connections, the provider-grouped links API (`/links/summary`, `/links/:provider`, single and
-bulk revoke), and the browser side: consent page, proof result page, Settings provider rows
-and Manage dialog. The end-to-end ingress spec lands here because it walks ingress, worker and
-linking together.
+**Scope.** #19660 provider link contracts and paginated link storage, #19661 the grouped links
+API, #19663 the Settings provider rows and Manage dialog, for Slack and Discord.
 
 **Lia's review, #19661.** `ChannelLinkAdapter` and its Slack and Discord implementations stay.
-`Channels.js` no longer keeps an adapter list: it passes the API's Channels registrations
-(`slack` with its link adapter, and `DiscordControl.descriptor`, now with `links`) to
-`createChannelLinkHandlers`, which derives both the recognized provider set and the adapters
-from them. A registered provider without links answers 503 `unavailable` on its own routes and
-never falls through to the legacy `DELETE /links/:linkId`; an unregistered segment still does.
+`Channels.js` keeps no adapter list: it passes the API's Channels registrations (Slack with its
+link adapter, `DiscordControl.descriptor` now with `links`) to `createChannelLinkHandlers`,
+which derives the recognized providers and the adapters from them. A registered provider
+without links answers 503 `unavailable` on its own routes and never falls through to the legacy
+`DELETE /links/:linkId`; an unregistered segment still does (`handlers.spec.ts`).
 
-**Folds.** #19337 #19339 #19661 #19663 #19666 #19667 #19671, the browser halves of #19225 #19660.
+## 4. Verified Discord account linking
 
-## 7. Discord Settings and agent builder UI
+**Scope.** #19664 identity proof storage and fenced activation, #19665 the OAuth code exchange
+that identifies the Discord account, #19666 the proof itself (PKCE, session-bound state,
+`oauthUser.id === actorId`, token discarded), #19671 the mutual-proof code for `modal_pin`
+deployments. #19671's button and modal mapping is added to link 1's normalizer, so every
+interaction still goes verify, normalize, admit. The old "Confirm account" button stays
+removed (v2 decision 11); a button click always reaches the component handler, including
+Discord's integer component ids (the 2026-12-08 phase 1 fix keeps its test, rewritten for the
+component path).
 
-**Scope.** `Settings > Account > Discord`: applications, the guided server install with
-OAuth2 Code Grant callout and recovery, installations and command registration; the agent
-builder's Discord binding (inspect, bind, unbind, live directory); the install resume route and
-result page; `Button` gains the `alert-action` variant the binding recovery action uses. English strings only; every control
-is a `@librechat/client` primitive.
+## 5. Finish linking in the browser
 
-**Folds.** #19342 ("Manage Discord Applications and Servers in Settings") #19343 #19399, the UI
-halves of #19249 #19344.
-
-## 8. Deployment and docs
-
-**Scope.** `docker-compose.discord.yml` and the build overlay, the Compose verification
-(`e2e/discord/compose.mjs`, `control.mjs` exercising the real control handlers and Mongo),
-`docs/discord-setup.md`, `.env.example` and `librechat.example.yaml`.
-
-**Folds.** #19403, the docs parts of #19655 #19656.
+**Scope.** #19667 consent page, proof redirect and result page. Separate from link 4 so the
+backend proof can be reviewed on its own; it needs link 4's data-provider unions, which the
+client already renders by then. Includes the test fix that mocks the startup config the link
+page logo reads.
 
 ---
 
@@ -154,83 +105,46 @@ halves of #19249 #19344.
 
 | Point | Where |
 |---|---|
-| Register through C1 `ProviderDescriptor.channels`, no second registry | `channels/registry.ts` (link 1) types the API-local capability on the shared descriptor; registrations are composed in `DiscordControl.js` and `Channels.js` |
-| Keep #19224's provider types, Slack aliases, credential guard, storage fences | Already on `dev`; untouched |
-| `slackDispatch.ts` keeps C1's bootstrap flag and the credential guard | Untouched by the stack; both on `dev` |
-| #19258: descriptor composed in `DiscordControl.js`; verify before normalize | Link 4, see above; test `normalizes only verified payloads and never hands the normalizer the reply token` |
-| Relay, ACK, settlement separate; no token, credentials or host in normalization | Link 4 |
-| #19341 and #19671 extend the same mapping; #19655 metrics at the relay | `normalize.ts` maps ask, button and modal; telemetry unchanged |
-| Discord runs as the linked sender | Link 5, `createDiscordAskSender` |
-| #19661: drop the adapter list and the hard-coded provider set; derive from registrations | Link 6 |
-| Recognized but unavailable providers never fall through to legacy DELETE | Link 6, `handlers.spec.ts` |
-| Keep #19225 actor/consent checks, #19660 link contracts and storage, Slack wire format | Moved as is |
-| Tests: signature denial, tenant/sender denial, duplicate delivery, uncertain ACK, legacy fallthrough | signature: `control.spec.ts` (4); tenant and sender: `ingress.spec.ts` "rejects the wrong account, tenant or stale binding" and the PIN red-team cases (6); duplicate and uncertain ACK: `inbox.spec.ts` "converges on one occurrence after concurrent delivery and a lost acknowledgement" (2) and the ingress replay cases (6); legacy fallthrough: `handlers.spec.ts` (6) |
-| Extra link hooks only as an optional typed `links` member on the API-local capability | `ApiChannels.links` |
+| Register through C1 `ProviderDescriptor.channels`, no second registry | Link 1, `channels/registry.ts` |
+| Keep #19224's provider types, Slack aliases, credential guard, storage fences | On `dev`, untouched |
+| `slackDispatch.ts` keeps C1's bootstrap flag and the credential guard | On `dev`, untouched |
+| #19258: descriptor composed in `DiscordControl.js`, verify before normalize | Link 1 |
+| Relay, ACK, settlement separate; no token, credentials or host in normalization | Link 1 |
+| #19341 and #19671 extend the same mapping; #19655 metrics at the relay | Links 1, 4, 2 |
+| Discord runs as the linked sender | Link 1 |
+| #19661: no adapter list in `Channels.js`, no hard-coded provider set; derive from registrations | Link 3 |
+| Recognized but unavailable providers never fall through to legacy DELETE | Link 3 |
+| Keep #19225 actor/consent checks, #19660 link contracts and storage, Slack wire format | Unchanged |
+| Optional typed `links` member on the API-local capability only | Link 1 defines it, link 3 uses it |
 
 ## Old PR to new link
 
-| Old PR | Title | New link(s), main first |
-|---|---|---|
-| #19225 | Scope Channel Identities and Consent by Provider | 1 |
-| #19228 | Operator Policy for Discord Channels | 1 |
-| #19230 | Reserve Discord Applications With Fenced Publication | 2, 1 |
-| #19239 | Fence Discord Guild Installation and Revocation | 2 |
-| #19240 | Fence Discord Destination Bindings | 2 |
-| #19242 | Verify Discord Application and Guild Identity | 3, 1 |
-| #19246 | Bind Discord Installation State to Its Browser Session | 2, 1, 3 |
-| #19249 | Complete Discord Guild Installation Through OpenID and OAuth | 3, 7 |
-| #19251 | Manage Discord Guild Installations | 3, 2, 1 |
-| #19252 | Manage Discord Channel Bindings | 3, 2, 1 |
-| #19256 | Persist Discord Interaction Admissions | 2 |
-| #19257 | Order Discord Interaction Effects and Recover Private Replies | 2 |
-| #19258 | Accept Signed Discord Interactions | 4, 1, 3 |
-| #19263 | Register Discord Guild Slash Commands | 3, 2 |
-| #19325 | Store Destination-Scoped Discord Account Consent | 2 |
-| #19331 | Execute Signed Discord Commands and Deliver Private Replies | 4, 5, 2 |
-| #19337 | Accept Discord Account Linking in LibreChat | 6 |
-| #19339 | Manage Personal Discord Connections in Account Settings | 6, 3 |
-| #19341 | Answer Signed Discord Questions With Linked Agents | 5, 4, 2 |
-| #19342 | Manage Discord Applications and Servers in Settings | 7, 1 |
-| #19343 | Guide Discord Server Installation and Recovery | 7 |
-| #19344 | List Live Discord Bindings for an Agent | 3, 1, 2 |
-| #19399 | Inspect and Manage Discord Bindings in the Agent Builder | 7, 3 |
-| #19403 | Signed Discord Deployment Overlay and Verification | 8 |
-| #19655 | Record Discord Ingress, Worker and Delivery Decisions | 4, 5, 8 |
-| #19656 | Seal Discord Secrets With HKDF-Derived Keys | 3, 2, 8 |
-| #19657 | Batch Revision-Guarded Discord Erasure Deletes | 2 |
-| #19660 | Provider Link Contracts and Paginated Link Storage | 1, 2 |
-| #19661 | Serve Channel Account Links Grouped by Provider | 6 |
-| #19662 | Limit Discord Management Requests and Cache Provider Metadata | 3 |
-| #19663 | Group Channel Account Links by Provider in Settings | 6 |
-| #19664 | Store Discord Identity Proofs and Fence Account Activation | 2 |
-| #19665 | Identify a Discord Account Through an OAuth Code Exchange | 3 |
-| #19666 | Prove the Discord Account Through OAuth Before Linking | 6, 4 |
-| #19667 | Finish Discord Account Linking in the Browser | 6 |
-| #19671 | Link Discord Accounts With a Mutual-Proof Code | 6, 4 |
+| PR | New link | PR | New link |
+|---|---|---|---|
+| #19655 | 2 | #19662 | 2 |
+| #19656 | 2 | #19663 | 3 |
+| #19657 | 2 | #19664 | 4 |
+| #19660 | 3 | #19665 | 4 |
+| #19661 | 3 | #19666 | 4 |
+| #19667 | 5 | #19671 | 4 |
 
-#19224 is merged and is the base. Phase 3 closes the 36 PRs above as superseded by the link
-that carries most of their code.
+The 25 phase 1 PRs are merged and need nothing. Phase 3 closes the 12 v2 PRs as superseded.
 
 ## Other branches checked
 
-- No branch named like `feat-discord-integration-v2` exists on `berry-13/LibreChat` or upstream.
-  #19342 ("Manage Discord Applications and Servers in Settings") is already part of phase 1 and
-  is folded into link 7.
-- `berry-13/discord-dev-integration` (upstream, PRs #18218 to #19204) is the pre-phase-1
-  prototype that was never merged to `dev`. Its gateway sessions, threads, DMs, feedback and
-  health pieces are v2 Stages 2 to 4 material and are not folded here.
-- `wip/discord-link5`, `wip/discord-link18`, `wip/discord-link19` are handoff snapshots already
-  carried by #19239, #19399 and #19403.
-- The v1 stack was rebased on 2026-12-08 with three fixes the v2 stack predates (integer
-  component ids on button clicks, two client test fixes); the replay keeps all three. The v1
-  "Confirm account" button stays removed (v2 decision 11): a button click always reaches the
-  component handler, and the integer-id test now asserts that.
+- No branch named like `feat-discord-integration-v2` exists on the fork or upstream; #19342 is
+  merged with phase 1.
+- `berry-13/discord-dev-integration` (PRs #18218 to #19204) is the pre-phase-1 prototype; its
+  gateway sessions, threads, DMs and feedback are Stages 2 to 4 material.
+- `wip/discord-link5`, `-link18`, `-link19` are handoff snapshots of merged phase 1 work.
 
-## Unresolved, for the reviewers
+## Unresolved
 
-1. Link 6 is the largest (about 2,400 lines of code, 4,600 of tests). Its backend and browser
-   halves cannot be split without a temporary client shim, because the consent and
-   personal-link unions change `ChannelIdentityClient`, which the existing client renders.
-2. A live `/link` with the OAuth proof and with `modal_pin` has not run against Discord. It
-   belongs in the watched acceptance on the unified build in phase 3.
-3. Open v2 question 5 (link routes answer 503 without a server log line) is not addressed here.
+1. Link 1 needs a back-port of the Lia commit to pre-v2 `control.ts`, and links 2 and 4 a
+   rewrite of their control changes onto the normalizer. Not started until the owner approves
+   this shape.
+2. `reviewctl precheck` (release 21ff39e) needs an open PR. Until phase 3, each link is
+   validated with `node scripts/static-checks.mts --against <parent> --full` and
+   `jest --findRelatedTests`.
+3. A live `/link` with the OAuth proof and with `modal_pin` has not run against Discord.
+4. v2 open question 5 (link routes answer 503 with no server log line) is not addressed.
