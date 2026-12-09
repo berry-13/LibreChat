@@ -29,18 +29,18 @@ So the strict check stays, in the identify exchange and in guild install on dev.
 missing `iss` would weaken mix-up protection against a server that advertises it. Row 1 is
 WRONG and no code changes.
 
-## New stack
+## New stack (PRs)
 
 | # | Link | Carries |
 |---|---|---|
-| 1 | Register Discord through the Channels descriptor | Lia's #19258 point |
-| 2 | Decision telemetry and batched erasure | #19655, #19657 |
-| 3 | Derived keys, management limits, metadata cache | #19656, #19662 |
-| 4 | Provider link storage and API | #19660, #19661 |
-| 5 | Provider links in Settings | #19663 |
-| 6 | Identity proof storage and the identify exchange | #19664, #19665 |
-| 7 | OAuth proof and the browser flow | #19666, #19667 |
-| 8 | Mutual-proof code (`modal_pin`) | #19671 |
+| 1 | #19883 Register Discord through the Channels descriptor | Lia's #19258 point |
+| 2 | #19884 Decision telemetry and batched erasure | #19655, #19657 |
+| 3 | #19885 Derived keys, management limits, metadata cache | #19656, #19662 |
+| 4 | #19886 Provider link storage and API | #19660, #19661 |
+| 5 | #19887 Provider links in Settings | #19663 |
+| 6 | #19888 Identity proof storage and the identify exchange | #19664, #19665 |
+| 7 | #19889 OAuth proof and the browser flow | #19666, #19667 |
+| 8 | #19890 Mutual-proof code (`modal_pin`) | #19671 |
 
 ## Findings
 
@@ -60,7 +60,7 @@ WRONG and no code changes.
 | 12 | N4 | Redis outage turns the Discord limiters into 500s, including Slack `GET /links` | VALID | `limits.ts` has no `passOnStoreError` | L3: limiters pass on a store error, as they already do on an unreadable config |
 | 13 | F6, N4 | Link routes without limits: preview, accept, summary, revoke, revoke-all | VALID | `channels-identity.js` mounts no limiter on them | L4: summary behind reads, revoke and revoke-all behind writes. L7: accept behind writes, preview behind reads |
 | 14 | N4 | Replayed accept inserts a new `DiscordProof` per call | VALID | `proofs.start` always inserts | L6: starting a proof replaces the user's open proof for that ticket |
-| 15 | F6, N7 | `revokeAll` runs up to 10,000 serial Slack transactions | VALID | `identity.ts` revokes row by row | L4: the snapshot is bounded by `summaryScanLimit` (larger sets answer `unavailable`), and Slack rows are revoked one transaction per channel |
+| 15 | F6, N7 | `revokeAll` runs up to 10,000 serial Slack transactions | VALID | `identity.ts` revokes row by row | L4: Slack rows are revoked one transaction per channel instead of one per link; the snapshot cap is the new `channels.links.snapshotLimit` (default 10,000) |
 | 16 | F5, F15 | Failing Discord lookups are not cached and identical lookups are not deduplicated | VALID | `client.ts` `lookup` caches only parsed successes | L3: refusals (401/403/404) are cached briefly, a 429 pauses lookups for that token until `retry-after`, and concurrent identical lookups share one request |
 | 17 | F14, N7 | `personal.ts` reads binding, access, guild, application and settings per row, twice | VALID | `project()` plus `grant()` | L4: one binding read and one access check per row, guild and access memoized per page, settings read once |
 | 18 | N7 | Reread turns a row shifted onto the page into `unavailable`; access checked before server state | VALID | `resolve()` maps every reread row | L4: only rows of the first read are projected; a disconnected server is reported before access |
@@ -72,7 +72,7 @@ WRONG and no code changes.
 | 24 | F11 | `discord_pacer_invalid_requests_total` labelled by application | PARTLY VALID | Applications are admin-registered, so bounded; Discord's invalid-request ban is per IP, so the label adds no signal | L2: the label is dropped |
 | 25 | F12 | Discord read limiter now throttles the legacy `GET /links` | PARTLY VALID | The legacy list does fan out to Discord for every user; the limit is per user and generous | Kept, with row 12's store fallback |
 | 26 | F13 | One provider's failure turns the whole summary into 503 | VALID | `Promise.all` in `handlers.ts` | L4: providers are summarized independently; a failing one is logged and left out |
-| 27 | F14, N11 | Summary scans up to 10,000 rows; `tally` undercounts attention above the cap | PARTLY VALID | Scan is bounded but heavy; above `linkSnapshotCap` the count is a lower bound | Summary is limited (row 13); the comment states the lower bound |
+| 27 | F14, N11 | Summary scans up to 10,000 rows; `tally` undercounts attention above the cap | PARTLY VALID | Scan is bounded but heavy; above `linkSnapshotCap` the count is a lower bound | Summary is limited (row 13); rows past the cap are counted as needing attention, never as healthy |
 | 28 | F16 | `{tenantId, userId}` indexes replaced; old index stays | VALID | models | Noted in the L4 PR |
 | 29 | F17 | The code button answers before admission | VALID (note) | Stateless, MAC-bound reply | Stated in the L8 PR; phase 1 buttons answer "expired" |
 | 30 | F18 | API on L8 with an older gateway fails on types 4 and 9 | VALID | `app.ts` `ack.parse` | L8: deploy order (gateway first) in the setup guide |
@@ -91,3 +91,22 @@ WRONG and no code changes.
 | 43 | N11 | `tally` uses `null` while other sweeps match `[null, '']` | WRONG | Consent rows are written with `tenant() ?? null` in the same module | No change |
 | 44 | N13 | Client-side filter says "No results" while more pages exist | VALID | `Manage.tsx` | L5: the empty filter result says only loaded links were searched |
 | 45 | F9, N13 | Links 2, 3 and 5 exceed the size threshold | VALID | 51/43/53 files | Split into eight links (table above) |
+
+## Findings raised while the PRs were open
+
+Local cross-family reviews (`reviewctl review`) and Codex rounds on the PRs found the following; each was checked against the code and handled in the link that owns the code.
+
+| PR | Finding | Verdict | Handling |
+|---|---|---|---|
+| #19884 | A lost lease still reported a discarded, prepared, deferred or finished decision | VALID | Every fenced write goes through one helper; a write that matched nothing reports no decision |
+| #19885 | New management guards changed behavior by default (AGENTS.md) | VALID | Reads, writes and metadata cache default to 0; the guide shows how to opt in |
+| #19885 | Fingerprints written with the raw key before the upgrade (current or previous) | VALID | Raw current and previous keys are read-only legacy routing candidates |
+| #19885 | A legacy queued `/ask` would get a new turn id | VALID | Jobs whose payload predates `v4:` keep the raw-key turn derivation |
+| #19885 | Routing-key changes split queue limits and lanes for pending rows | VALID | Rotation and upgrade both stop the gateway and drain the queue first |
+| #19885 | Pre-`v3:` credentials cannot use the previous key | WRONG | Discord only ever wrote `v3:` (default since #16996) |
+| #19886 | Authority not re-checked after the Discord lookup | VALID, then reported again on the fixed head | Fresh per-page re-check after the lookups; the repeat report was disproved |
+| #19886 | Backend capability without a frontend entry point | ACCEPTED | The entry point is #19887, stacked directly on it |
+| #19886 | Bulk snapshot cap not configurable | VALID | `channels.links.snapshotLimit` |
+| #19887 | Revocation re-enabled with a stale revision after a failed reread; dialog could not close; focus moved away from a newly opened confirmation; Disconnect all used a stale count | VALID | Write controls lock on a failed read or summary, Close stays available, focus stays on the confirmation the user opened |
+| #19888 | Concurrent proof starts could leave two open states; a retried final PIN attempt was not final | VALID | Atomic upsert on a unique tenant, user and ticket key; a repeat of the final attempt reports `last` |
+| #19889 | Resume tests mocked the link page; Back from Discord left the page unable to retry | VALID | Real page with only the identity API mocked; `pageshow` restore clears the redirect state |
