@@ -54,4 +54,6 @@ Run the same load script against baseline and candidate from an isolated checkou
 
 Keep the retiring routing key available through rotation. New and old writers select the lane generation pinned for each application, preserving actor capacity and ordered processing. To retire that generation, stop new admissions, drain pending work and wait for the mode pin to expire (through the latest admitted interaction or minute window). A writer without the pinned key returns HTTP 503 during the drain.
 
+The registered [GitHub stack](https://github.com/LibreChat-AI/LibreChat/stack/20115) has one merge order. The clock, admission, direct-reply and worker changes are #20107, #20114, #20116 and #20119. Land #20121 and #20132 together. Configure `discord.pacer.readConcurrency` from 1 to 3 independently of the 401 threshold. A queued write drains active readers before new reads begin. The setup and linking UI review continues in #20131 on top of #20132. Its application row includes the rejected-token action and the disabled-setup state.
+
 Publish per-link reviewctl closeout, CI and measured results before requesting owner review on the Discord item. Merging requires separate owner approval.
