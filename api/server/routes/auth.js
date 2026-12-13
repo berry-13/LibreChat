@@ -46,6 +46,7 @@ const {
 } = require('~/server/controllers/auth/TwoFactorAuthController');
 const { logoutController } = require('~/server/controllers/auth/LogoutController');
 const { loginController } = require('~/server/controllers/auth/LoginController');
+const mobile = require('~/server/controllers/auth/mobile');
 const { findBalanceByUser, upsertBalanceFields } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
 const middleware = require('~/server/middleware');
@@ -93,6 +94,22 @@ router.post(
   loginController,
 );
 router.post('/refresh', refreshController);
+if (mobile.enabled) {
+  router.get('/mobile/config', requirePreAuthTenantContext, mobile.config);
+  router.get(
+    '/mobile/authorize',
+    requirePreAuthTenantContext,
+    mobile.authorize,
+    require('./oauth'),
+  );
+  router.post(
+    '/mobile/token',
+    requirePreAuthTenantContext,
+    middleware.requireSameOrigin,
+    middleware.loginLimiter,
+    mobile.token,
+  );
+}
 router.post('/cloudfront/refresh', middleware.requireJwtAuth, (req, res) => {
   const result = getCloudFrontAuthCookieRefreshResult(req, res);
   if (!result.enabled) {

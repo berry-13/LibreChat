@@ -87,6 +87,12 @@ const namespaces = {
   [CacheKeys.AUTH_USER_DOC]: standardCache(CacheKeys.AUTH_USER_DOC, undefined, undefined, {
     throwOnErrors: true,
   }),
+  [CacheKeys.MOBILE_OAUTH_EXCHANGE]: standardCache(
+    CacheKeys.MOBILE_OAUTH_EXCHANGE,
+    Time.ONE_MINUTE,
+    undefined,
+    { throwOnErrors: true },
+  ),
   [CacheKeys.ADMIN_OAUTH_EXCHANGE]: standardCache(
     CacheKeys.ADMIN_OAUTH_EXCHANGE,
     Time.THIRTY_SECONDS,

@@ -27,6 +27,8 @@ const savedEnv = { ...process.env };
 describe.each([false, true])('pre-auth tenant routes (strict=%s)', (strictMode) => {
   beforeAll(async () => {
     process.env.TRUST_TENANT_HEADER = 'true';
+    process.env.MOBILE_AUTH_ENABLED = 'true';
+    process.env.ALLOW_SOCIAL_LOGIN = 'true';
     process.env.BAN_VIOLATIONS = 'false';
     process.env.LOGIN_MAX = '1000';
     process.env.DOMAIN_CLIENT = 'http://localhost:3080';
@@ -115,6 +117,7 @@ describe.each([false, true])('pre-auth tenant routes (strict=%s)', (strictMode) 
 
     it.each([
       '/api/auth/register',
+      '/api/auth/mobile/token',
       '/api/auth/requestPasswordReset',
       '/api/auth/resetPassword',
       '/api/auth/passkey/login/options',
@@ -177,12 +180,13 @@ describe.each([false, true])('pre-auth tenant routes (strict=%s)', (strictMode) 
   }
 
   if (strictMode) {
-    it.each(
-      ['google', 'facebook', 'openid', 'github', 'discord', 'apple', 'saml'].flatMap((provider) => [
-        `/oauth/${provider}`,
-        `/api/admin/oauth/${provider}`,
-      ]),
-    )('refuses %s before contacting an identity provider without a tenant', async (path) => {
+    it.each([
+      '/api/auth/mobile/config',
+      '/api/auth/mobile/authorize',
+      ...['google', 'facebook', 'openid', 'github', 'discord', 'apple', 'saml'].flatMap(
+        (provider) => [`/oauth/${provider}`, `/api/admin/oauth/${provider}`],
+      ),
+    ])('refuses %s before contacting an identity provider without a tenant', async (path) => {
       const response = await request(app).get(path);
       expect(response.status).toBe(403);
       expect(response.body).toEqual(REFUSAL);

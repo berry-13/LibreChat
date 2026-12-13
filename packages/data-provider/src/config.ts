@@ -7147,6 +7147,7 @@ export enum CacheKeys {
    * Key for admin panel OAuth exchange codes (one-time-use, short TTL).
    */
   ADMIN_OAUTH_EXCHANGE = 'ADMIN_OAUTH_EXCHANGE',
+  MOBILE_OAUTH_EXCHANGE = 'MOBILE_OAUTH_EXCHANGE',
   /**
    * Key for pending WebAuthn (passkey) ceremony challenges (one-time-use, short TTL).
    */

@@ -8,6 +8,8 @@ export * from './social';
 export * from './provision';
 export * from './proxy';
 export * from './exchange';
+export * from './mobile';
+export { bindMobileOpenID } from './mobileState';
 export * from './refresh';
 export * from './googleRefresh';
 export * from './agent';

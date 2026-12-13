@@ -1,5 +1,6 @@
 const path = require('path');
 const jwt = require('jsonwebtoken');
+const { createHash, randomBytes } = require('node:crypto');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
 const ISSUER = 'https://idp.example.com';
@@ -69,6 +70,9 @@ describe('OpenID token reuse from sign-in through refresh', () => {
       CONFIG_PATH: path.join(__dirname, 'missing-librechat.yaml'),
       BAN_VIOLATIONS: 'false',
       LOGIN_MAX: '1000',
+      MOBILE_AUTH_ENABLED: 'true',
+      ALLOW_SOCIAL_LOGIN: 'true',
+      CREDS_KEY: randomBytes(32).toString('hex'),
       OPENID_ISSUER: ISSUER,
       OPENID_CLIENT_ID: CLIENT_ID,
       OPENID_REUSE_TOKENS: 'true',
@@ -110,7 +114,11 @@ describe('OpenID token reuse from sign-in through refresh', () => {
 
     passport.use('openid', {
       name: 'openid',
-      authenticate() {
+      authenticate(req, options) {
+        if (req.originalUrl === '/oauth/openid') {
+          const params = api.bindMobileOpenID(req, new URLSearchParams({ state: options.state }));
+          return this.redirect(`${ISSUER}/authorize?${params}`);
+        }
         const tokenset = idp.issue();
         this.success({ ...user.toObject(), tokenset });
       },
@@ -119,6 +127,7 @@ describe('OpenID token reuse from sign-in through refresh', () => {
     const getLogStores = require('~/cache/getLogStores');
     app = express();
     app.use(express.json());
+    app.use(require('cookie-parser')());
     app.use(
       session({
         secret: 'openid-session-secret',
@@ -235,6 +244,80 @@ describe('OpenID token reuse from sign-in through refresh', () => {
         idp.issued[issued + 2].id_token,
         idp.issued[issued + 2].id_token,
       ]);
+    });
+  });
+
+  describe('native sign-in', () => {
+    const redirect = 'librechat://auth/callback';
+    const verifier = randomBytes(32).toString('base64url');
+    const query = {
+      provider: 'openID',
+      response_type: 'code',
+      code_challenge_method: 'S256',
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      state: randomBytes(24).toString('base64url'),
+      redirect_uri: redirect,
+      profile: 'ios-test',
+    };
+
+    async function authorize() {
+      const browser = request.agent(app);
+      const start = await browser.get('/api/auth/mobile/authorize').query(query).expect(302);
+      const state = new URL(start.headers.location).searchParams.get('state');
+      const callback = await browser
+        .get('/oauth/openid/callback')
+        .query({ state, code: 'code' })
+        .expect(303);
+      expect(getCookie(callback, 'refreshToken')).toBeUndefined();
+      const url = new URL(callback.headers.location);
+      expect(callback.headers.location.split('?')[0]).toBe(redirect);
+      expect([...url.searchParams.keys()].sort()).toEqual(['code', 'state']);
+      expect(url.searchParams.get('state')).toBe(query.state);
+      return {
+        code: url.searchParams.get('code'),
+        code_verifier: verifier,
+        redirect_uri: redirect,
+      };
+    }
+
+    it('issues a refreshable session to exactly one native client without browser cookies', async () => {
+      const config = await request(app).get('/api/auth/mobile/config').expect(200);
+      expect(config.body).toEqual({ protocolVersion: 1, providers: ['openID'] });
+      const grant = await authorize();
+      const clients = [request.agent(app), request.agent(app)];
+      const results = await Promise.all(
+        clients.map((client) => client.post('/api/auth/mobile/token').send(grant)),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+      const winner = results.findIndex((r) => r.status === 200);
+      expect(results[winner].body).toMatchObject({
+        token: idp.issued.at(-1).id_token,
+        user: { email: EMAIL },
+      });
+      expect(getCookie(results[winner], 'refreshToken')).toBe(idp.issued.at(-1).refresh_token);
+      expect(getCookie(results[1 - winner], 'refreshToken')).toBeUndefined();
+      const refreshed = await clients[winner].post('/api/auth/refresh').expect(200);
+      expect(refreshed.body.token).toBe(idp.issued.at(-1).id_token);
+    });
+
+    it('refuses redirect changes and PKCE downgrades, and burns a code on verifier mismatch', async () => {
+      const start = () => request(app).get('/api/auth/mobile/authorize');
+      await start()
+        .query({ ...query, redirect_uri: redirect + '/' })
+        .expect(400);
+      await start()
+        .query({ ...query, code_challenge_method: 'plain' })
+        .expect(400);
+      const grant = await authorize();
+      const token = () => request(app).post('/api/auth/mobile/token');
+      await token()
+        .send({ ...grant, redirect_uri: redirect + '/' })
+        .expect(400);
+      const denied = await token()
+        .send({ ...grant, code_verifier: 'x'.repeat(43) })
+        .expect(400, { error: 'invalid_grant' });
+      expect(getCookie(denied, 'refreshToken')).toBeUndefined();
+      await token().send(grant).expect(400, { error: 'invalid_grant' });
     });
   });
 });

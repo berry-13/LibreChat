@@ -343,6 +343,8 @@ it('checks header names before URL redaction and preserves ordinary attributes',
 
 it.each([
   '/api/auth/login',
+  '/api/auth/mobile/authorize',
+  '/app/api/auth/mobile/token',
   '/api/auth/register',
   '/api/auth/refresh',
   '/api/auth/resetPassword',

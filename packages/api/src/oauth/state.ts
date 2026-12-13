@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { logger } from '@librechat/data-schemas';
 import { DEFAULT_OAUTH_STATE_TTL_MS } from 'librechat-data-provider';
 import type { CookieOptions, Request } from 'express';
+import { bindMobileState, verifiedState } from '~/auth/mobileState';
 
 export const OAUTH_STATE_COOKIE_PREFIX = 'oauth_state_';
 
@@ -125,7 +126,9 @@ export function createOAuthStateStore({
       req.res.cookie(name, binding, cookieOptions);
       const issuedAt = Date.now().toString(36);
       const nonce = randomToken(16);
-      callback(null, `${issuedAt}.${nonce}.${sign(binding, issuedAt, nonce)}`);
+      const state = `${issuedAt}.${nonce}.${sign(binding, issuedAt, nonce)}`;
+      bindMobileState(req, state);
+      callback(null, state);
     },
 
     verify(req, providedState, callback) {
@@ -154,6 +157,7 @@ export function createOAuthStateStore({
         reject(callback, EXPIRED_STATE_MESSAGE, hasState);
         return;
       }
+      verifiedState.set(req, parsed[0]);
       callback(null, true);
     },
   };

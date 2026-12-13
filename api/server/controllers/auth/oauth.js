@@ -19,6 +19,34 @@ const domains = {
   server: process.env.DOMAIN_SERVER,
 };
 
+/** Shared by browser sign-in and the mobile exchange after PKCE verification. */
+async function issueOAuthTokens(req, res) {
+  if (
+    req.user &&
+    req.user.provider == 'openid' &&
+    isEnabled(process.env.OPENID_REUSE_TOKENS) === true
+  ) {
+    await syncUserEntraGroupMemberships(req.user, req.user.tokenset.access_token);
+    return sendOpenIDAuthResponse({
+      tokenset: req.user.tokenset,
+      user: req.user,
+      openidSubject: req.user.openidId,
+      openidIssuer: req.user.openidIssuer,
+      discardSessionTokens: true,
+      req,
+      res,
+    });
+  } else {
+    const token = await setAuthTokens(req.user._id, res, null, req, {
+      authMethod: resolveAuthMethod(req.user.provider),
+    });
+    if (req.user.provider === 'openid' && isEnabled(process.env.OPENID_USE_END_SESSION_ENDPOINT)) {
+      req.session.openidLogoutIdToken = req.user.tokenset?.id_token;
+    }
+    return token;
+  }
+}
+
 function createOAuthHandler(redirectUri = domains.client) {
   /**
    * A handler to process OAuth authentication results.
@@ -71,33 +99,7 @@ function createOAuthHandler(redirectUri = domains.client) {
         return res.redirect(callbackUrl.toString());
       }
 
-      /** Standard OAuth flow - set cookies and redirect */
-      if (
-        req.user &&
-        req.user.provider == 'openid' &&
-        isEnabled(process.env.OPENID_REUSE_TOKENS) === true
-      ) {
-        await syncUserEntraGroupMemberships(req.user, req.user.tokenset.access_token);
-        await sendOpenIDAuthResponse({
-          tokenset: req.user.tokenset,
-          user: req.user,
-          openidSubject: req.user.openidId,
-          openidIssuer: req.user.openidIssuer,
-          discardSessionTokens: true,
-          req,
-          res,
-        });
-      } else {
-        await setAuthTokens(req.user._id, res, null, req, {
-          authMethod: resolveAuthMethod(req.user.provider),
-        });
-        if (
-          req.user.provider === 'openid' &&
-          isEnabled(process.env.OPENID_USE_END_SESSION_ENDPOINT)
-        ) {
-          req.session.openidLogoutIdToken = req.user.tokenset?.id_token;
-        }
-      }
+      await issueOAuthTokens(req, res);
       res.redirect(redirectUri);
     } catch (err) {
       logger.error('Error in setting authentication tokens:', err);
@@ -108,4 +110,5 @@ function createOAuthHandler(redirectUri = domains.client) {
 
 module.exports = {
   createOAuthHandler,
+  issueOAuthTokens,
 };

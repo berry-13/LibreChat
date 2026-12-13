@@ -29,6 +29,7 @@ const {
   getOpenIdProxyDispatcher,
   getOpenIdRoleSyncOptions,
   preserveAdminOAuthState,
+  bindMobileOpenID,
   getOpenIDAuthorizationAudience,
   getOpenIdRolesForOpenIdSync,
   getOpenIdAdminRoleOutcome,
@@ -158,7 +159,7 @@ class CustomOpenIDStrategy extends OpenIDStrategy {
       logger.debug('[openidStrategy] Generated nonce for federated provider:', nonce);
     }
 
-    return params;
+    return bindMobileOpenID(req, params);
   }
 }
 

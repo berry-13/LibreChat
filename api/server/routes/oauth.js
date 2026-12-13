@@ -20,6 +20,7 @@ const {
   markOAuthNavigation,
 } = require('~/server/middleware');
 const { createOAuthHandler } = require('~/server/controllers/auth/oauth');
+const mobile = require('~/server/controllers/auth/mobile');
 const { findBalanceByUser, upsertBalanceFields } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
 
@@ -48,7 +49,7 @@ router.use(loginLimiter);
 const requireCallbackTenant = createPreAuthTenantGuard({
   failureRedirect: `${domains.client}/login?redirect=false&error=${ErrorTypes.AUTH_FAILED}&code=${TENANT_CONTEXT_REQUIRED}`,
 });
-const oauthHandler = createOAuthHandler();
+const oauthHandler = [mobile.callback, createOAuthHandler()];
 const authenticateOpenIDCallback = createOpenIDCallbackAuthenticator({
   passport,
   logger,
