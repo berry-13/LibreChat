@@ -141,6 +141,65 @@ describe('adding a GitHub token connection', () => {
   });
 });
 
+describe('a GitHub token connection backed by an integration account', () => {
+  it("asks GitHub with the account's current token, once per account, and ends with the account", async () => {
+    let current: string | null = 'account-token-1';
+    const handlers = createTokenHandlers({
+      connections,
+      integrationToken: async (_user, id) =>
+        id === 'acct-1'
+          ? { ok: true, token: 'account-token-1' }
+          : { ok: false, error: { code: 'unusable' } },
+      getAppConfig: async () => config,
+      env: {},
+      providers: { get: () => ({ admit: () => null, tokens: hooks }) },
+      sharing,
+      nudge,
+    });
+    const app = express();
+    app.use(express.json());
+    app.use((req: Request, _res: Response, next: NextFunction) => {
+      (req as Request & { user: unknown }).user = { id: OWNER, role: 'USER', tenantId: TENANT };
+      tenantStorage.run({ tenantId: TENANT }, next);
+    });
+    app.post('/tokens', handlers.create as unknown as express.RequestHandler);
+
+    const refused = await request(app).post('/tokens').send({ integration: 'acct-other' });
+    expect(refused.status).toBe(400);
+    expect(refused.body.code).toBe(ConnectionError.integration);
+
+    const made = await request(app).post('/tokens').send({ integration: 'acct-1' });
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ kind: 'github_token', integration: 'acct-1' });
+    expect(hooks.account).toHaveBeenCalledWith('account-token-1');
+    const again = await request(app).post('/tokens').send({ integration: 'acct-1' });
+    expect(again.body.id).toBe(made.body.id);
+
+    const store = createTokenStore({
+      connections,
+      subscriptions: { listening: async () => [] },
+      watches: { labels: async () => [] },
+      integration: async () => current,
+      env: {},
+    });
+    // The token is read from the account each time, so a refreshed one is used.
+    current = 'account-token-2';
+    await expect(store.held(made.body.id)).resolves.toMatchObject({ token: 'account-token-2' });
+    current = null;
+    await expect(store.held(made.body.id)).resolves.toBeNull();
+
+    // Disconnecting the account withdraws what it backed; the removal can still finish.
+    await expect(
+      tenantStorage.run({ tenantId: TENANT }, () => handlers.release(OWNER, 'acct-1')),
+    ).resolves.toBe(1);
+    expect(nudge).toHaveBeenCalled();
+    await expect(store.held(made.body.id)).resolves.toMatchObject({
+      token: '',
+      connection: { removing: true },
+    });
+  });
+});
+
 describe('removing a GitHub token connection', () => {
   it('withdraws it for whoever may delete it, and wakes the job that removes it with its webhooks', async () => {
     const made = await request(build()).post('/tokens').send({ token: TOKEN });

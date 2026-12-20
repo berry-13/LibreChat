@@ -24,9 +24,20 @@ import { getSafeErrorMetadata } from '~/utils/errors';
 /** A connection id as the store issues it: anything else names nothing and is not looked up. */
 const ID = /^conn_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/**
+ * The token of one of a user's GitHub integration accounts that serves events: `unusable` when
+ * the account is not theirs, does not serve events, or must be reconnected first.
+ */
+export type IntegrationEventToken = (
+  user: NonNullable<ServerRequest['user']>,
+  accountId: string,
+) => Promise<{ ok: true; token: string } | { ok: false; error: { code: 'unusable' } }>;
+
 export interface TokenHandlersDeps {
   /** The caller's tenant's connections; the store never reads or writes another tenant's. */
-  connections: Pick<Connections, 'token' | 'get' | 'withdraw'>;
+  connections: Pick<Connections, 'token' | 'get' | 'withdraw' | 'withdrawIntegration'>;
+  /** Reads an integration account's token, where users sign in to GitHub. */
+  integrationToken?: IntegrationEventToken;
   /** The deployment's configuration, read per request so a reload applies. */
   getAppConfig: () => Promise<EventsConfigSource | null | undefined>;
   env: Readonly<Record<string, string | undefined>>;
@@ -55,6 +66,7 @@ function view(connection: Connection): AdminConnection {
     createdBy: connection.createdBy,
     ...(connection.kind != null && { kind: connection.kind }),
     ...(connection.name != null && { name: connection.name }),
+    ...(connection.integration != null && { integration: connection.integration }),
     hooks: [],
   };
 }
@@ -76,6 +88,11 @@ export function createTokenHandlers(deps: TokenHandlersDeps): {
    * when it was one, and the reconcile job now removes it and its webhooks.
    */
   withdraw: (connection: Pick<Connection, 'id' | 'kind'>) => Promise<boolean>;
+  /**
+   * Withdraws the connections a user backed with an integration account they disconnected, so
+   * the reconcile job removes them: how many.
+   */
+  release: (userId: string, accountId: string) => Promise<number>;
 } {
   /**
    * GitHub's token connections as the deployment has them now, and whether a new one may be
@@ -106,7 +123,21 @@ export function createTokenHandlers(deps: TokenHandlersDeps): {
       if (!available.offered) {
         return refuse(res, 403, ConnectionError.kind, 'Token connections are not offered');
       }
-      const account = await available.hooks.account(parsed.data.token);
+      const body = parsed.data;
+      let token: string;
+      if ('integration' in body) {
+        const read =
+          deps.integrationToken == null
+            ? null
+            : await deps.integrationToken(user, body.integration);
+        if (read == null || !read.ok) {
+          return refuse(res, 400, ConnectionError.integration, 'The account cannot be used');
+        }
+        token = read.token;
+      } else {
+        token = body.token;
+      }
+      const account = await available.hooks.account(token);
       if (!account.ok) {
         return account.error.code === 'limited'
           ? refuse(res, 429, ConnectionError.unavailable, 'GitHub is limiting requests')
@@ -114,9 +145,9 @@ export function createTokenHandlers(deps: TokenHandlersDeps): {
       }
       const connection = await deps.connections.token({
         account: account.value,
-        token: parsed.data.token,
+        ...('integration' in body ? { integration: body.integration } : { token }),
         secret: randomBytes(32).toString('hex'),
-        ...(parsed.data.name != null && { name: parsed.data.name }),
+        ...(body.name != null && { name: body.name }),
         createdBy: user.id,
       });
       await deps.sharing.welcome(connection);
@@ -182,7 +213,13 @@ export function createTokenHandlers(deps: TokenHandlersDeps): {
     return true;
   }
 
-  return { create, remove, withdraw };
+  async function release(userId: string, accountId: string): Promise<number> {
+    const count = await deps.connections.withdrawIntegration(userId, accountId);
+    if (count > 0) deps.nudge();
+    return count;
+  }
+
+  return { create, remove, withdraw, release };
 }
 
 export interface TokenUpkeepDeps {
@@ -234,6 +271,12 @@ export function createTokenUpkeep(deps: TokenUpkeepDeps): TokenUpkeep {
  */
 export function createTokenStore(deps: {
   connections: Pick<Connections, 'held' | 'settle' | 'pending' | 'remove' | 'tombstone'>;
+  /**
+   * The token of the integration account a connection is backed by: `null` once the account can
+   * no longer give one (disconnected, expired, needing reconnect). Throws while it cannot be
+   * read for now, so the pass that asked retries later.
+   */
+  integration?: (connection: Connection) => Promise<string | null>;
   subscriptions: Pick<Subscriptions, 'listening'>;
   watches: Pick<Watches, 'labels'>;
   /** Removes a removed connection's access entries. */
@@ -242,7 +285,19 @@ export function createTokenStore(deps: {
 }): TokenStore {
   const origin = (deps.env.DOMAIN_SERVER || 'http://localhost:3080').replace(/\/+$/, '');
   return {
-    held: (id) => deps.connections.held(id),
+    async held(id) {
+      const stored = await deps.connections.held(id);
+      if (stored == null) return null;
+      if (stored.token != null) return { ...stored, token: stored.token };
+      const token =
+        stored.connection.integration != null && deps.integration != null
+          ? await deps.integration(stored.connection)
+          : null;
+      if (token != null) return { ...stored, token };
+      /** Being removed with its account gone: nothing can be asked of GitHub, so the removal
+       *  finds no webhook and finishes; the ones left are refused, as the connection is gone. */
+      return stored.connection.removing === true ? { ...stored, token: '' } : null;
+    },
     settle: (id, hooks, revision) => deps.connections.settle(id, hooks, revision),
     pending: (limit, refreshMs, graceMs) => deps.connections.pending(limit, refreshMs, graceMs),
     tombstone: (id) => deps.connections.tombstone(id),
