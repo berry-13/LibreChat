@@ -194,6 +194,7 @@ export enum QueryKeys {
   fileExclusion = 'fileExclusion',
   conversationPullRequest = 'conversationPullRequest',
   pullRequestConnection = 'pullRequestConnection',
+  integrations = 'integrations',
   backgroundSignIn = 'backgroundSignIn',
   codeEnvironments = 'codeEnvironments',
   codeSetupAttempt = 'codeSetupAttempt',
