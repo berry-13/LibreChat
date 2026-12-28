@@ -33,7 +33,8 @@ export const rendererVersion = 'slack-structured-v1';
 export const presentationFormat = 'slack-blocks-v1';
 export const artifactFailureNotice =
   'One or more attachments could not be confirmed. The answer is preserved; uncertain uploads will not be duplicated automatically.';
-const chunkLimit = 39_000;
+/** The bytes of text one message may have; Slack takes 40,000 characters. */
+export const chunkLimit = 39_000;
 const presentationLimit = 64_000;
 function withinCharacters(value: string, limit: number): boolean {
   let count = 0;
@@ -964,6 +965,11 @@ export function validArtifact(artifact: ChannelArtifact): boolean {
   );
 }
 
+/** The files that a stored plan delivers with the answer. */
+export function artifactParts({ plan }: ChannelRunView): ChannelDeliveryPart[] {
+  return plan?.parts.filter((part) => part.kind === 'artifact') ?? [];
+}
+
 /** The API offers the answer itself as a file; only the rendered reply shows whether it is needed. */
 function isAnswerFile(artifact: ChannelArtifact): boolean {
   return artifact.artifactId === `answer:${artifact.sha256}`;
@@ -1055,6 +1061,7 @@ const FIXABLE_FAILURES: ReadonlySet<ChannelRunFailureCode> = new Set([
 const TRACED_FAILURES: ReadonlySet<ChannelRunFailureCode> = new Set([
   'model_sign_in',
   'model_unavailable',
+  'access_unchecked',
 ]);
 const FAILURE_CODE_MESSAGES: Record<ChannelRunFailureCode, string> = {
   model_sign_in:
@@ -1075,6 +1082,9 @@ const FAILURE_CODE_MESSAGES: Record<ChannelRunFailureCode, string> = {
   tool_denied:
     'You may not use a tool server this agent needs. An administrator can allow it for your role.',
   tool_unavailable: 'A tool server of this agent did not respond. Try again in a moment.',
+  update_interrupted:
+    'This answer was stopped while LibreChat was being updated. Some steps may already be done. Send your message again if you still need an answer.',
+  access_unchecked: 'Could not check what this run may use. Please try again.',
   inbound_files_missing_scope:
     'I couldn’t read the attached Slack file because this Slack app is missing the files:read permission. Reconnect the Slack app to enable file reading.',
   inbound_files_vision_disabled:
@@ -1097,6 +1107,8 @@ const FAILURE_CODE_MESSAGES: Record<ChannelRunFailureCode, string> = {
   content_policy_violation: `${notStarted} The moderation check refused it.`,
   TWO_FACTOR_ENROLLMENT_REQUIRED: `${notStarted} Set up two-factor authentication in LibreChat, and ask again.`,
   background_sign_in_required: `${notStarted} It needs your sign-in to act as you. Sign in, then send your message again.`,
+  waited_too_long: `${notStarted} It waited too long before it could start. Ask again if you still need the answer.`,
+  review_expired: 'Nobody answered the request in time, so I stopped. Ask again to start over.',
   start_refused: `${notStarted} Open LibreChat to check your account, or ask your administrator.`,
 };
 
@@ -1124,7 +1136,9 @@ function named(text: string, appTitle: string): string {
 }
 
 /** Whether others than the sender read what is said about this run. */
-function shared({ admission }: ChannelRunView): boolean {
+function shared({ admission, privacy, snapshot }: ChannelRunView): boolean {
+  // A private answer may still be posted, but how a private run failed is only ever told to them.
+  if (snapshot?.status === 'failed' && privacy?.private) return false;
   return !admission.externalChannelId.startsWith('D');
 }
 

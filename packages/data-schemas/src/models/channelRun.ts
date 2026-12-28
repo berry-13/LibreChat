@@ -53,6 +53,20 @@ export interface ChannelRunRecord
   };
   errorCode?: string;
   deliveredAt?: number;
+  /** This server stopped the run because its person may not have it any more. A run with that
+   * `errorCode` and without this was stopped by a server from before an update. */
+  revokedAt?: number;
+  /** How far the person of a run that an update stopped has heard of it. */
+  notice?: ChannelRunNotice;
+}
+
+export interface ChannelRunNotice {
+  /** One gateway works on it until then. */
+  leaseUntil?: number;
+  /** The person read why the run stopped. */
+  toldAt?: number;
+  /** Nothing is left to say or to take back. */
+  doneAt?: number;
 }
 
 export interface ChannelLaneRecord {
@@ -64,6 +78,12 @@ export interface ChannelLaneRecord {
   activeRunId?: string;
   conversationId?: string;
   responseId?: string;
+  /**
+   * Set once a run of this thread was private, and never removed: every later run is private too.
+   * It holds where the private answers go on. An older server knows only the two fields above, so
+   * it never continues a private answer in public.
+   */
+  private?: { runId: string; conversationId?: string; responseId?: string };
   /** Latest consumed Slack input message key in this actor lane's completed runs. */
   lastExternalMessageKey?: string;
   /** Confirmed Slack message keys delivered by the last completed run in this actor lane. */
@@ -150,12 +170,15 @@ export function createChannelRunModel(
       snapshot: Schema.Types.Mixed,
       progress: Schema.Types.Mixed,
       preview: Schema.Types.Mixed,
+      privacy: Schema.Types.Mixed,
       plan: Schema.Types.Mixed,
       inboundFiles: Schema.Types.Mixed,
       receipts: { type: [receipt], required: true, default: [] },
       cancellationRequested: { type: Boolean, required: true, default: false },
       errorCode: String,
       deliveredAt: Number,
+      revokedAt: Number,
+      notice: Schema.Types.Mixed,
     },
     { timestamps: true, minimize: false },
   );
@@ -226,6 +249,7 @@ export function createChannelLaneModel(
       activeRunId: String,
       conversationId: String,
       responseId: String,
+      private: Schema.Types.Mixed,
       lastExternalMessageKey: String,
       lastDeliveredMessageKeys: [String],
       lastViewedChannelId: String,

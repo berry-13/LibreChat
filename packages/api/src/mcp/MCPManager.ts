@@ -788,6 +788,9 @@ export class MCPManager extends UserConnectionManager {
       return { tools: null, oauthRequired: false, oauthUrl: null };
     }
 
+    /** A connection of its own opens the server's key and the person's sign-in. */
+    await this.requireServerAccess(serverConfig);
+
     /** Discovery sends no `requestHeaders`, so only the body values the catalog
      *  connection itself needs can block it. A server whose body placeholders
      *  live solely in `requestHeaders` still lists its tools. */

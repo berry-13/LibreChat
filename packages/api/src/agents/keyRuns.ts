@@ -1,11 +1,17 @@
 import { logger, runAsSystem, tenantStorage } from '@librechat/data-schemas';
-import { EModelEndpoint, readScheduleMCPOutcomes } from 'librechat-data-provider';
+import {
+  ResourceType,
+  EModelEndpoint,
+  PermissionBits,
+  readScheduleMCPOutcomes,
+} from 'librechat-data-provider';
 import type {
   StoredResponseStatus,
   StoredResponseRecord,
   AgentKeyRunIdentity,
   AgentKeyRunMethods,
   AgentKeyRunEntry,
+  ChannelRunStorage,
   AgentKeyRunEnd,
   ResponseOwner,
   KeySpend,
@@ -24,6 +30,7 @@ import {
   createTriggerExecutionContext,
 } from './authority/context';
 import { getBackgroundResponseWorkerRecord } from './responses/worker';
+import { loadRunAudience, withOwnAccessCheck } from './ownAccess';
 import { responseProcessId } from './responses/scope';
 import { getSafeErrorMetadata } from '~/utils/errors';
 import { getMCPLoad } from './authority/readiness';
@@ -34,6 +41,7 @@ type TriggerRequest = Parameters<typeof createTriggerExecutionContext>[0];
 
 /** A request that may be a run an API key started. */
 export type KeyRunRequest = TriggerRequest & {
+  method?: string;
   apiKeyId?: string;
   config?: { endpoints?: { [EModelEndpoint.agents]?: Pick<TAgentsEndpoint, 'remoteApi'> } };
 };
@@ -129,6 +137,64 @@ export function createKeyRunResume(
       return;
     }
     enter(req, res, keyId, next);
+  };
+}
+
+export interface OwnAccessContextDeps
+  extends Pick<ChannelRunStorage, 'allowOwnAccess' | 'findAudience'> {
+  /** What a person can see, without what was given to them alone when `shared` is set. */
+  findAccessibleResources: (params: {
+    userId: string;
+    role?: string | null;
+    resourceType: ResourceType;
+    requiredPermissions: number;
+    shared: true;
+  }) => Promise<Array<{ toString(): string }>>;
+}
+
+/** The stored MCP servers a person has together with others: through a group, a role or everybody. */
+export async function findSharedServers(
+  { id: userId, role }: { id: string; role?: string | null },
+  { findAccessibleResources }: Pick<OwnAccessContextDeps, 'findAccessibleResources'>,
+): Promise<ReadonlySet<string>> {
+  const servers = await findAccessibleResources({
+    userId,
+    role,
+    resourceType: ResourceType.MCPSERVER,
+    requiredPermissions: PermissionBits.VIEW,
+    shared: true,
+  });
+  return new Set(servers.map(String));
+}
+
+/**
+ * Lets a run of an API key use its person's own access only where the channel run it belongs to
+ * allows it, and tells it who can read its answer. Place it after the middleware above that marks
+ * the run, on every route that runs an agent.
+ */
+export function createOwnAccessContext(deps: OwnAccessContextDeps) {
+  return (req: KeyRunRequest, _res: Reply, next: NextFunction): void => {
+    const apiKeyId = runs.get(req)?.keyId;
+    if (!apiKeyId) {
+      next();
+      return;
+    }
+    const key = { apiKeyId, userId: req.user.id, tenantId: req.user.tenantId || '_' };
+    withOwnAccessCheck(
+      {
+        allow: () => deps.allowOwnAccess(key, Date.now()),
+        findAudience: () => deps.findAudience(key),
+        findSharedServers: () => findSharedServers(req.user, deps),
+      },
+      () => {
+        // A request that only reads runs no agent.
+        if (req.method === 'GET') return next();
+        // Whoever needs a failed answer throws; everything else goes on without it.
+        void loadRunAudience()
+          .catch(() => undefined)
+          .then(() => next());
+      },
+    );
   };
 }
 

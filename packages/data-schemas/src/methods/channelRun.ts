@@ -32,8 +32,15 @@ import {
   assertReconciliation,
   assertDeliveryEvidence,
   snapshotPatch,
+  withoutAnswer,
   assertPlan,
   deliveryDisposition,
+  assertPublic,
+  assertNotStopped,
+  channelPostState,
+  heldLane,
+  laneRuns,
+  laneOf,
   hasPermanentDeliveryFailure,
   leaseDeadline,
   ChannelRunConflict,
@@ -58,6 +65,11 @@ export type {
 
 export type { ChannelLaneScope, ChannelRunEnrollment } from './channelProtocol';
 export {
+  isHeldLane,
+  channelKeyKind,
+  channelPostState,
+  isChannelKeyKind,
+  assertNotStopped,
   ChannelRunConflict,
   buildChannelResponseInput,
   channelResponseInputsEqual,
@@ -80,6 +92,22 @@ export interface ChannelInboundFileLimits {
 export type ChannelInboundFileOutcome =
   | { kind: 'ingested'; file: ChannelIngestedFile; limits?: ChannelInboundFileLimits }
   | { kind: 'skipped'; skipped: ChannelSkippedFile };
+
+/** The run that an API key was made for, as a request with that key knows it. */
+export interface ChannelKeyRun {
+  tenantId: string;
+  userId: string;
+  apiKeyId: string;
+}
+
+/** Who can read the answer of a run in a channel. */
+export type ChannelRunAudience = 'everyone' | 'person';
+/** Whether a run uses what belongs to its person; `'thread'` when all it keeps is the files of its
+ * thread, in a space that only a server that knows such spaces opens. */
+export type ChannelRunAccess = boolean | 'thread';
+
+const isDirect = (run: Pick<ChannelRunRecord, 'admission'>): boolean =>
+  run.admission.externalChannelId.startsWith('D');
 
 export interface ChannelRunStorage {
   listPendingMetadata(
@@ -107,6 +135,72 @@ export interface ChannelRunStorage {
     leaseMs: number,
   ): Promise<ChannelRunRecord | null>;
   renew(tenantId: string, fence: ChannelRunFence, now: number, leaseMs: number): Promise<boolean>;
+  /**
+   * Decides once whether only the asking person may see the run, and marks its thread if so. Asks
+   * `usesOwnAccess` only when neither the run nor its thread is decided. Call it while the run
+   * holds its thread, before anything is written to the provider.
+   */
+  decidePrivacy(
+    tenantId: string,
+    fence: ChannelRunFence,
+    now: number,
+    usesOwnAccess: (run: ChannelRunRecord, conversationId?: string) => Promise<ChannelRunAccess>,
+  ): Promise<ChannelRunRecord>;
+  /**
+   * Whether the run of this key may use what belongs to its person. A run that others can read may
+   * not: it is made private and stopped before this returns, so that asking again gives a private
+   * answer. A key without a channel run is allowed.
+   */
+  allowOwnAccess(key: ChannelKeyRun, now: number): Promise<boolean>;
+  /** Who can read the answer of this key's run in a channel. Undefined for a direct message and for
+   * a key without a channel run. */
+  findAudience(key: ChannelKeyRun): Promise<ChannelRunAudience | undefined>;
+  /** Records that the person is told the run works; false when they were told before. */
+  tellPrivately(tenantId: string, fence: ChannelRunFence, now: number): Promise<boolean>;
+  /** How many messages of its person wait in the thread until this run ends. */
+  countWaiting(run: ChannelRunRecord): Promise<number>;
+  /** Ends a private run once its answer was sent to the person, or refused in every private way. */
+  finishPrivate(
+    tenantId: string,
+    fence: ChannelRunFence,
+    now: number,
+    delivered: boolean,
+  ): Promise<ChannelRunRecord>;
+  /** Sends the answer a person saw to the channel, once: `posting` until it is there, `again` from
+   * then on, `failed` when that did not work, `gone` when there is no answer they saw. Leaves out
+   * the `omitted` operations of its plan. The caller checks who asks. */
+  postPrivate(
+    tenantId: string,
+    channelId: string,
+    runId: string,
+    now: number,
+    omitted?: string[],
+  ): Promise<'posting' | 'again' | 'failed' | 'gone'>;
+  /** A held run stopped by another server whose person may not have heard of it yet, and that no
+   * gateway is telling them about right now. */
+  findInterrupted(
+    tenantId: string,
+    channelId: string,
+    /** The earliest stop to tell of, and the earliest a run that can still be told of came in. */
+    since: { stopped: number; received: number },
+    now: number,
+  ): Promise<ChannelRunRecord | null>;
+  /** Gives the notice of such a run to one caller until the lease ends. */
+  leaseInterrupted(
+    tenantId: string,
+    channelId: string,
+    runId: string,
+    now: number,
+    leaseMs: number,
+  ): Promise<boolean>;
+  /** Records what happened to the notice. `release` lets the next caller have it at once. */
+  settleInterrupted(
+    tenantId: string,
+    channelId: string,
+    runId: string,
+    now: number,
+    outcome: { told?: boolean; cleared?: boolean; release?: boolean },
+  ): Promise<void>;
   /** Yield only a drained projection turn, never its execution or actor lane. */
   yieldLease(
     tenantId: string,
@@ -155,7 +249,7 @@ export interface ChannelRunStorage {
     tenantId: string,
     fence: ChannelRunFence,
     now: number,
-    refusal?: ChannelRunRefusal | 'content_blocked',
+    refusal?: ChannelRunRefusal | 'content_blocked' | 'waited_too_long',
   ): Promise<ChannelRunRecord>;
   recordInboundFile(
     tenantId: string,
@@ -276,6 +370,7 @@ const decided = [
   'receipts',
   'inboundFiles',
   'cancellationRequested',
+  'privacy',
   'errorCode',
 ] as const;
 
@@ -325,10 +420,12 @@ function deliveredLaneMessageKeys(run: ChannelRunRecord): string[] {
   return [...keys];
 }
 
-function authorityLost(run: ChannelRunRecord): Partial<ChannelRunRecord> {
+function authorityLost(run: ChannelRunRecord, now: number): Partial<ChannelRunRecord> {
   return {
     cancellationRequested: true,
     errorCode: 'channel_authority_changed',
+    // A run that another server stopped already keeps what that server recorded of it.
+    ...(run.errorCode === 'channel_authority_changed' ? {} : { revokedAt: now }),
     receipts: run.receipts.map((receipt) =>
       receipt.outcome === 'inflight' ? { ...receipt, outcome: 'unknown' as const } : receipt,
     ),
@@ -453,7 +550,27 @@ export function createChannelRunStorage(
     return run != null;
   }
   const releaseLane = (tenantId: string, laneId: string, runId: string) =>
-    lanes().updateOne({ tenantId, laneId, activeRunId: runId }, { $unset: { activeRunId: 1 } });
+    lanes().updateOne(
+      { tenantId, laneId: laneOf(laneId), activeRunId: runId },
+      { $unset: { activeRunId: 1 } },
+    );
+  /** Marks the thread a run works in, before the run itself: a server that stops in between leaves
+   * a private thread, and the next claim makes the run private. Null when the run lost its thread. */
+  async function markPrivate({ tenantId, laneId, runId }: ChannelRunRecord) {
+    const held = { tenantId, laneId: laneOf(laneId), activeRunId: runId };
+    await lanes().updateOne({ ...held, private: null }, { $set: { private: { runId } } });
+    const lane = await lanes().findOne(held).read('primary').lean();
+    if (!lane?.private) return null;
+    return {
+      laneId: heldLane(laneId),
+      privacy: { private: true, ...(lane.private.runId === runId ? { first: true } : {}) },
+    };
+  }
+  const findKeyRun = ({ tenantId, userId, apiKeyId }: ChannelKeyRun) =>
+    runs()
+      .findOne({ tenantId, 'principal.userId': userId, 'execution.apiKeyId': apiKeyId })
+      .read('primary')
+      .lean();
   /** What a writer that was already on its way could still store for an erased account. */
   async function eraseOwnerRows(tenantId: string, userId: string): Promise<void> {
     await lanes().deleteMany({ tenantId, userId });
@@ -744,7 +861,7 @@ export function createChannelRunStorage(
             { ...filter, ...unchanged(current, ['receipts', 'progress', 'preview']) },
             {
               $set: {
-                ...authorityLost(current),
+                ...authorityLost(current, now),
                 leaseOwner: owner,
                 leaseExpiresAt: leaseDeadline(now, leaseMs),
               },
@@ -923,7 +1040,7 @@ export function createChannelRunStorage(
         (await runs()
           .exists({
             tenantId,
-            laneId,
+            laneId: laneRuns(laneId),
             runId: { $ne: runId },
             state: { $in: activeStates },
             $or: [{ sequence: { $lt: sequence } }, { execution: { $exists: true } }],
@@ -931,7 +1048,8 @@ export function createChannelRunStorage(
           .hint('channel_run_active_predecessor')
           .read('primary')) != null;
       for (const run of candidates) {
-        const { runId, laneId, leaseEpoch, leaseExpiresAt } = run;
+        const { runId, leaseEpoch, leaseExpiresAt } = run;
+        const laneId = laneOf(run.laneId);
         const current = await holder(laneId);
         const held = current === runId;
         if (!held && (current !== '' || (await hasPredecessor(run)))) {
@@ -1000,11 +1118,233 @@ export function createChannelRunStorage(
       }
       return null;
     },
+    async decidePrivacy(tenantId, fence, now, usesOwnAccess) {
+      let own: ChannelRunAccess | undefined;
+      return mutate(tenantId, fence, now, async (run) => {
+        if (run.privacy?.private) return {};
+        const lane = await lanes()
+          .findOne({ tenantId, laneId: laneOf(run.laneId), activeRunId: run.runId })
+          .read('primary')
+          .lean();
+        if (!lane) throw new ChannelRunConflict('stale_fence');
+        if (!lane.private) {
+          if (run.privacy?.private === false) return {};
+          own ??= await usesOwnAccess(run, lane.conversationId);
+          if (own !== true)
+            return {
+              privacy: { private: false },
+              ...(own === 'thread' ? { laneId: heldLane(run.laneId) } : {}),
+            };
+        }
+        const mark = await markPrivate(run);
+        if (!mark) throw new ChannelRunConflict('stale_fence');
+        return mark;
+      });
+    },
+    async findAudience(key) {
+      const run = await findKeyRun(key);
+      if (!run || isDirect(run)) return undefined;
+      return run.privacy?.private ? 'person' : 'everyone';
+    },
+    async allowOwnAccess(key, now) {
+      const { tenantId } = key;
+      for (let attempt = 0; attempt < CONTENTION_ATTEMPTS; attempt++) {
+        const run = await findKeyRun(key);
+        if (!run || isDirect(run)) return true;
+        if (run.privacy?.private) return !run.privacy.stopped;
+        // What is planned was written before; the person's access is refused all the same.
+        if (run.plan || !activeStates.includes(run.state)) return false;
+        const mark = await markPrivate(run);
+        if (!mark) return false;
+        const stopped = await runs().updateOne(
+          {
+            tenantId,
+            runId: run.runId,
+            state: { $in: activeStates },
+            ...unchanged(run, ['privacy', 'snapshot', 'plan']),
+          },
+          {
+            $set: {
+              ...mark,
+              privacy: { ...mark.privacy, stopped: true, toldAt: now },
+              cancellationRequested: true,
+              ...(run.snapshot ? { snapshot: withoutAnswer(run.snapshot) } : {}),
+            },
+          },
+        );
+        if (stopped.modifiedCount === 1) return false;
+      }
+      throw new Error('Channel run is contended');
+    },
+    async countWaiting({ tenantId, laneId }) {
+      return runs().countDocuments({
+        tenantId,
+        laneId: laneRuns(laneOf(laneId)),
+        state: 'queued',
+      });
+    },
+    async tellPrivately(tenantId, fence, now) {
+      const told = await revise(tenantId, fence, now, async ({ privacy }) =>
+        privacy?.private && !privacy.toldAt ? { privacy: { ...privacy, toldAt: now } } : null,
+      );
+      return told != null;
+    },
+    async finishPrivate(tenantId, fence, now, delivered) {
+      await ensureIndexes();
+      for (let attempt = 0; attempt < CONTENTION_ATTEMPTS; attempt++) {
+        const ended = await runs()
+          .findOne({ tenantId, runId: fence.runId, 'privacy.shownAt': { $exists: true } })
+          .read('primary')
+          .lean();
+        if (ended) return ended;
+        const run = await owned(tenantId, fence, now);
+        const { runId, execution, privacy, snapshot } = run;
+        const complete = run.plan != null || privacy?.stopped;
+        if (!privacy?.private || !complete || !snapshot || run.state !== 'delivering')
+          throw new ChannelRunConflict('invalid_transition');
+        let state: ChannelRunRecord['state'] = 'failed';
+        if (snapshot.status === 'completed') state = 'delivered';
+        else if (snapshot.status === 'cancelled') state = 'cancelled';
+        const moves =
+          !privacy.stopped &&
+          (state === 'delivered' || (state === 'cancelled' && (await leftReply(run))));
+        const released = await lanes().updateOne(
+          { tenantId, laneId: laneOf(run.laneId), activeRunId: runId },
+          {
+            $unset: { activeRunId: 1 },
+            ...(moves
+              ? {
+                  $set: {
+                    'private.conversationId': execution?.conversationId,
+                    'private.responseId': execution?.responseId,
+                    lastExternalMessageKey: run.admission.externalMessageKey,
+                    lastDeliveredMessageKeys: [],
+                  },
+                }
+              : {}),
+          },
+        );
+        if (
+          released.matchedCount !== 1 &&
+          !(await lanes()
+            .exists({ tenantId, laneId: laneOf(run.laneId) })
+            .read('primary'))
+        )
+          throw new ChannelRunConflict('stale_fence');
+        const result = await runs()
+          .findOneAndUpdate(
+            { ...predicate(tenantId, fence, now), ...unchanged(run) },
+            {
+              $set: {
+                state,
+                deliveredAt: now,
+                leaseExpiresAt: 0,
+                privacy: { ...privacy, shownAt: now, ...(delivered ? {} : { undelivered: true }) },
+              },
+              $unset: terminalUnset,
+            },
+            { returnDocument: 'after' },
+          )
+          .lean();
+        if (result) return forgetIfDeleted(result);
+      }
+      throw new Error('Channel run is contended');
+    },
+    async postPrivate(tenantId, channelId, runId, now, omitted = []) {
+      const shown = { tenantId, channelId, runId, 'privacy.shownAt': { $exists: true } };
+      const posted = await runs().updateOne(
+        {
+          ...shown,
+          state: 'delivered',
+          plan: { $exists: true },
+          'snapshot.status': 'completed',
+          'privacy.stopped': { $ne: true },
+          'privacy.undelivered': { $ne: true },
+          'privacy.postedAt': { $exists: false },
+        },
+        {
+          $set: {
+            state: 'delivering',
+            'privacy.postedAt': now,
+            leaseExpiresAt: 0,
+            claimCheckedAt: 0,
+          },
+          // The answer is written, so its key is not needed again and may have expired.
+          $unset: { 'execution.apiKeyId': 1 },
+          ...(omitted.length
+            ? {
+                $pull: {
+                  'plan.parts': { operationId: { $in: omitted } },
+                  receipts: { operationId: { $in: omitted } },
+                },
+              }
+            : {}),
+        },
+      );
+      if (posted.modifiedCount === 1) return 'posting';
+      const run = await runs().findOne(shown).read('primary').lean();
+      const state = run ? channelPostState(run) : 'gone';
+      if (state === 'ready') throw new Error('Channel run is contended');
+      return state;
+    },
     async renew(tenantId, fence, now, leaseMs) {
       const result = await runs().updateOne(predicate(tenantId, fence, now), {
         $max: { leaseExpiresAt: leaseDeadline(now, leaseMs) },
       });
       return result.matchedCount === 1;
+    },
+    async findInterrupted(tenantId, channelId, since, now) {
+      await ensureIndexes();
+      return (
+        runs()
+          .findOne({
+            tenantId,
+            channelId,
+            state: 'cancelled',
+            leaseExpiresAt: 0,
+            receivedAt: { $gte: since.received },
+            updatedAt: { $gte: new Date(since.stopped) },
+            errorCode: 'channel_authority_changed',
+            revokedAt: null,
+            laneId: /^held:/,
+            'execution.apiKeyId': { $exists: true },
+            'notice.doneAt': null,
+            $or: [{ 'notice.leaseUntil': null }, { 'notice.leaseUntil': { $lte: now } }],
+          })
+          /** Not the index of a thread's lane, which would read every old run of the channel. */
+          .hint({ tenantId: 1, channelId: 1, state: 1, leaseExpiresAt: 1, receivedAt: 1 })
+          .read('primary')
+          .lean()
+      );
+    },
+    async leaseInterrupted(tenantId, channelId, runId, now, leaseMs) {
+      const result = await runs().updateOne(
+        {
+          tenantId,
+          channelId,
+          runId,
+          errorCode: 'channel_authority_changed',
+          'notice.doneAt': null,
+          $or: [{ 'notice.leaseUntil': null }, { 'notice.leaseUntil': { $lte: now } }],
+        },
+        { $set: { 'notice.leaseUntil': leaseDeadline(now, leaseMs) } },
+        // `updatedAt` stays the time of the stop, which the window for the notice counts from.
+        { timestamps: false },
+      );
+      return result.modifiedCount === 1;
+    },
+    async settleInterrupted(tenantId, channelId, runId, now, { told, cleared, release }) {
+      const set = {
+        ...(told ? { 'notice.toldAt': now } : {}),
+        ...(cleared ? { 'notice.doneAt': now } : {}),
+      };
+      const unset = release ? { $unset: { 'notice.leaseUntil': 1 as const } } : {};
+      if (!told && !cleared && !release) return;
+      await runs().updateOne(
+        { tenantId, channelId, runId, errorCode: 'channel_authority_changed' },
+        { ...(told || cleared ? { $set: set } : {}), ...unset },
+        { timestamps: false },
+      );
     },
     async yieldLease(tenantId, channelId, fence, now) {
       if ((getTenantId() ?? '_') !== tenantId) return false;
@@ -1012,12 +1352,18 @@ export function createChannelRunStorage(
         {
           ...predicate(tenantId, fence, now),
           channelId,
-          state: { $in: ['executing', 'requires_action', 'blocked'] },
-          'execution.protocol': 'responses',
-          'execution.responseId': { $type: 'string' },
           plan: { $exists: false },
-          'progress.outcome': { $nin: ['inflight', 'unknown'] },
-          receipts: { $not: { $elemMatch: { outcome: { $in: ['inflight', 'unknown'] } } } },
+          $or: [
+            // It writes nothing more in the channel, so nothing it wrote has to be settled first.
+            { state: { $in: activeStates }, 'privacy.stopped': true },
+            {
+              state: { $in: ['executing', 'requires_action', 'blocked'] },
+              'execution.protocol': 'responses',
+              'execution.responseId': { $type: 'string' },
+              'progress.outcome': { $nin: ['inflight', 'unknown'] },
+              receipts: { $not: { $elemMatch: { outcome: { $in: ['inflight', 'unknown'] } } } },
+            },
+          ],
         },
         {
           // Clearing owner invalidates its fence immediately; expiry records the
@@ -1043,10 +1389,11 @@ export function createChannelRunStorage(
         }
         if (run.state !== 'queued') throw new ChannelRunConflict('invalid_transition');
         const lane = await lanes()
-          .findOne({ tenantId, laneId: run.laneId, activeRunId: run.runId })
+          .findOne({ tenantId, laneId: laneOf(run.laneId), activeRunId: run.runId })
           .read('primary')
           .lean();
         if (!lane) throw new ChannelRunConflict('stale_fence');
+        const last = run.privacy?.private && lane.private?.responseId ? lane.private : lane;
         let viewedChannelId: string | null | undefined;
         if (context?.viewedChannelId === null) {
           if (lane.lastViewedChannelId) {
@@ -1064,8 +1411,8 @@ export function createChannelRunStorage(
           execution: {
             requestId: run.runId,
             ...(await continueFrom(run, {
-              conversationId: lane.conversationId,
-              messageId: lane.responseId,
+              conversationId: last.conversationId,
+              messageId: last.responseId,
             })),
             ...(context?.threadContext ? { threadContext: context.threadContext } : {}),
             ...(viewedChannelId !== undefined ? { viewedChannelId } : {}),
@@ -1257,7 +1604,7 @@ export function createChannelRunStorage(
         )
           throw new ChannelRunConflict('invalid_transition');
         return {
-          ...snapshotPatch(run, snapshot),
+          ...snapshotPatch(run, run.privacy?.stopped ? withoutAnswer(snapshot) : snapshot),
           execution: {
             ...run.execution,
             ...(generationCreatedAt != null ? { generationCreatedAt } : {}),
@@ -1267,6 +1614,7 @@ export function createChannelRunStorage(
     },
     async savePlan(tenantId, fence, plan, now) {
       return mutate(tenantId, fence, now, async (run) => {
+        assertNotStopped(run);
         if (run.plan) {
           if (digest(run.plan) !== digest(plan)) throw new ChannelRunConflict('invalid_transition');
           return {};
@@ -1284,6 +1632,7 @@ export function createChannelRunStorage(
     },
     async planProgress(tenantId, fence, plan, now) {
       return mutate(tenantId, fence, now, async (run) => {
+        assertPublic(run);
         const previous = run.progress;
         if (previous?.revision === plan.revision) {
           if (previous.text !== plan.text || previous.rendererVersion !== plan.rendererVersion)
@@ -1315,6 +1664,7 @@ export function createChannelRunStorage(
     },
     async beginProgress(tenantId, fence, revision, now) {
       return mutate(tenantId, fence, now, async (run) => {
+        assertPublic(run);
         const progress = run.progress;
         const writable =
           ['queued', 'executing', 'requires_action'].includes(run.state) ||
@@ -1361,6 +1711,7 @@ export function createChannelRunStorage(
     },
     async beginDelivery(tenantId, fence, operationId, now) {
       return mutate(tenantId, fence, now, async (run) => {
+        assertPublic(run);
         if (!run.plan) throw new ChannelRunConflict('invalid_transition');
         assertPlan(run, run.plan, CHANNEL_DELIVERY_PARTS_HARD_MAX);
         if (hasPermanentDeliveryFailure(run)) throw new ChannelRunConflict('invalid_transition');
@@ -1420,6 +1771,7 @@ export function createChannelRunStorage(
     },
     async beginPreview(tenantId, fence, now) {
       return mutate(tenantId, fence, now, async (run) => {
+        assertPublic(run);
         const previous = run.preview;
         if (run.plan || run.state !== 'executing' || run.cancellationRequested)
           throw new ChannelRunConflict('invalid_transition');
@@ -1507,6 +1859,7 @@ export function createChannelRunStorage(
     },
     async checkpointUpload(tenantId, fence, operationId, attempts, upload, now) {
       return mutate(tenantId, fence, now, async (run) => {
+        assertPublic(run);
         if (!run.plan) throw new ChannelRunConflict('invalid_transition');
         assertPlan(run, run.plan, CHANNEL_DELIVERY_PARTS_HARD_MAX);
         const previous = run.receipts.find((part) => part.operationId === operationId);
@@ -1553,9 +1906,14 @@ export function createChannelRunStorage(
           return forgetIfDeleted(existing);
         }
         const run = await owned(tenantId, fence, now);
-        const { laneId, runId, execution } = run;
+        assertPublic(run);
+        const { runId, execution, privacy } = run;
+        const laneId = laneOf(run.laneId);
         const state = deliveryDisposition(run, CHANNEL_DELIVERY_PARTS_HARD_MAX);
-        const moves = state === 'delivered' || (state === 'cancelled' && (await leftReply(run)));
+        // A posted answer is where its thread was when the person saw it; later ones stay the last.
+        const moves =
+          !privacy?.postedAt &&
+          (state === 'delivered' || (state === 'cancelled' && (await leftReply(run))));
         const lastExternalMessageKey = run.admission.externalMessageKey;
         const lastDeliveredMessageKeys = deliveredLaneMessageKeys(run);
         const cursor = {
@@ -1573,7 +1931,20 @@ export function createChannelRunStorage(
         // the lease expires it is claimed and committed again. Its receipts are all settled.
         const released = await lanes().updateOne(
           { tenantId, laneId, activeRunId: runId },
-          { $unset: unset, ...(moves ? { $set: cursor } : {}) },
+          {
+            $unset: unset,
+            ...(moves ? { $set: cursor } : {}),
+            ...(privacy?.postedAt
+              ? {
+                  $push: {
+                    lastDeliveredMessageKeys: {
+                      $each: lastDeliveredMessageKeys,
+                      $slice: -MAX_LANE_DELIVERED_KEYS,
+                    },
+                  },
+                }
+              : {}),
+          },
         );
         if (
           released.matchedCount !== 1 &&
@@ -1602,7 +1973,7 @@ export function createChannelRunStorage(
       throw new Error('Channel run is contended');
     },
     async markAuthorityLost(tenantId, fence, now) {
-      return mutate(tenantId, fence, now, async (run) => authorityLost(run));
+      return mutate(tenantId, fence, now, async (run) => authorityLost(run, now));
     },
     async finishAuthorityLost(tenantId, fence, now) {
       const run = await owned(tenantId, fence, now);
@@ -1638,7 +2009,7 @@ export function createChannelRunStorage(
         .findOne({
           tenantId,
           channelId,
-          laneId,
+          laneId: laneRuns(laneId),
           runId: lane.activeRunId,
           state: { $in: ['queued', 'executing', 'requires_action'] },
           claimCheckedAt: { $lte: before },
@@ -1659,7 +2030,7 @@ export function createChannelRunStorage(
       const eligible = (before: number) => ({
         tenantId,
         channelId,
-        laneId,
+        laneId: laneRuns(laneId),
         state: { $in: ['queued' as const, 'executing' as const, 'requires_action' as const] },
         claimCheckedAt: { $lte: before },
         receivedAt: { $lte: before },
@@ -1751,7 +2122,7 @@ export function createChannelRunStorage(
           tenantId,
           channelId,
           runId,
-          laneId: laneKey(scope),
+          laneId: laneRuns(laneKey(scope)),
           state: { $in: ['queued', 'executing', 'requires_action'] },
           ...(observed
             ? {
@@ -1771,7 +2142,7 @@ export function createChannelRunStorage(
         .findOne({
           tenantId,
           channelId,
-          laneId: laneKey(scope),
+          laneId: laneRuns(laneKey(scope)),
           state: 'delivered',
           receipts: { $elemMatch: { externalMessageKey, outcome: 'confirmed' } },
         })

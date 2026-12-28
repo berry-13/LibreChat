@@ -1,4 +1,4 @@
-import { logger } from '@librechat/data-schemas';
+import { logger, isHeldLane } from '@librechat/data-schemas';
 import { isFailedToolOutput, CHANNEL_RUN_FAILURES } from 'librechat-data-provider';
 import type {
   ChannelRunFailureCode,
@@ -18,6 +18,7 @@ import type { BackgroundResponseResult } from '~/agents/responses/background';
 import type { GenerationJobMetadata } from '~/types';
 import { sanitizePreviewTaskIdentity } from '~/agents/remote/preview';
 import { responseOutputText } from '~/agents/responses/segments';
+import { REVIEW_EXPIRED } from '~/agents/responses/expiry';
 import { getToolFailure } from '~/agents/failures/reason';
 import { getSafeErrorMetadata } from '~/utils/errors';
 import { ownsGeneration } from '~/stream/metadata';
@@ -69,8 +70,11 @@ export function createChannelResponseRetirement(deps: {
       throw new ChannelExecutionError('execution_identity_changed');
     if (!run.execution.responseId) {
       if (!run.leaseOwner) throw new ChannelExecutionError('execution_identity_changed');
+      /** A stop that another server began and left: its lease ran out before this server took the
+       *  run, and the run's key starts nothing for a stopped run, so it is not waited for. */
+      const left = isHeldLane(run.laneId) && run.revokedAt == null;
       // The key first: a response stored while it could still start one is then found.
-      const usable = (await deps.isCredentialCurrent?.(run)) ?? true;
+      const usable = !left && ((await deps.isCredentialCurrent?.(run)) ?? true);
       const recovered = await deps.recovery.recoverResponse(
         run.tenantId,
         { runId: run.runId, owner: run.leaseOwner, epoch: run.leaseEpoch },
@@ -112,12 +116,15 @@ const passing = new Set<ChannelRunFailureCode>([
   'timed_out',
   'tool_sign_in',
   'tool_unavailable',
+  'review_expired',
+  'access_unchecked',
 ]);
 
 const reasons = new Set<string>([...CHANNEL_RUN_FAILURES, 'insufficient_quota']);
 
 /** The stored reason of a failed response, if this server knows it. */
-function failureReason({ status, reason }: Response): ChannelRunFailureCode | undefined {
+function failureReason({ status, reason, error }: Response): ChannelRunFailureCode | undefined {
+  if (status === 'failed' && error?.code === REVIEW_EXPIRED.code) return 'review_expired';
   return status === 'failed' && reason && reasons.has(reason) ? reason : undefined;
 }
 

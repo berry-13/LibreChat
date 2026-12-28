@@ -129,6 +129,11 @@ export type { ChannelFeedbackStorage, ChannelFeedbackReplySource } from './chann
 export type { ChannelFeedbackEventRecord, ChannelFeedbackLedger } from '~/models/channelFeedback';
 export {
   createChannelRunStorage,
+  isHeldLane,
+  channelKeyKind,
+  channelPostState,
+  isChannelKeyKind,
+  assertNotStopped,
   ChannelRunConflict,
   buildChannelResponseInput,
   channelResponseInputsEqual,
@@ -146,7 +151,9 @@ export type {
   ProcessKeyRun,
 } from './agentKeyRun';
 export type {
+  ChannelRunAccess,
   ChannelRunStorage,
+  ChannelRunAudience,
   ChannelExecutionContext,
   ChannelInboundFileLimits,
   ChannelInboundFileOutcome,

@@ -22,6 +22,8 @@ import {
   providerEndpointMap,
   normalizeEndpointName,
   isActionTool,
+  SkillsScope,
+  resolveAgentSkillsScope,
 } from 'librechat-data-provider';
 import type {
   AgentToolResources,
@@ -87,6 +89,7 @@ import type { AgentExecutionContext } from './runtime';
 import type { ParsedServerConfig } from '~/mcp/types';
 import type { CodeApiUploadRegistry } from '~/utils';
 import type { TurnUsage } from '~/insights/record';
+import type { ContextAgent } from './systemParts';
 import type { MCPSignIn } from '~/mcp/signin';
 import type { TurnSource } from './scope';
 import {
@@ -98,6 +101,7 @@ import {
   selectSkillPrimesForTurn,
   unionPrimeAllowedTools,
   MAX_PRIMED_SKILLS_PER_TURN,
+  OWN_SKILLS_WITHHELD,
 } from './skills';
 import {
   isCodeFileToolName,
@@ -167,6 +171,7 @@ import { getPromptTime, isDatedByConversation, isStableContextEnabled } from './
 import { getGoogleInputTokenLimit, getGoogleOutputReserve } from '~/endpoints/google/llm';
 import { createConfiguredContentInspector, inspectContent } from '../protection/runtime';
 import { assertAgentAttachmentLimits, isModelBoundAttachmentFile } from './attachments';
+import { OTHER_CHAT_FILES_WITHHELD, resolveAgentCodeExecution } from '~/code/agent';
 import { registerAgentBuilderTools, resolveAgentBuilderWrites } from './builder';
 import { registerMCPSignInTools, unattendedMCPSignIns } from '~/mcp/signin';
 import { assertModelBoundContent } from '../middleware/modelBoundContent';
@@ -187,6 +192,7 @@ import { registerArtifactTools } from '~/exhibit/tools/register';
 import { ContentFilterError } from '../middleware/contentFilter';
 import { resolveToolRoleGrants } from '~/tools/rolePermissions';
 import { createRequestAgentExecutionContext } from './runtime';
+import { getRunAudience, requireOwnAccess } from './ownAccess';
 import { resolveTurnDeliveryRouting } from './files/delivery';
 import { filterFilesByEndpointRuntimeConfig } from '~/files';
 import { isTemporaryTurn } from '~/conversations/retention';
@@ -197,7 +203,6 @@ import { assertToolOptionsWithinLimits } from './options';
 import { hasActiveFilePolicy } from '../protection/files';
 import { registerScheduleTools } from '~/schedules/tools';
 import { limitToolSurfaceForModel } from '~/tools/clamp';
-import { resolveAgentCodeExecution } from '~/code/agent';
 import { hasActiveFileFieldPolicy } from '~/protection';
 import { applyBackgroundToolCalls } from './background';
 import { admitCurrentFileBudget } from './files/budget';
@@ -210,11 +215,13 @@ import { shouldGuideSkill } from '~/skills/learning';
 import { applyTurnDelivery } from './files/delivery';
 import { markProjectFile } from '~/files/rag/owner';
 import { generateArtifactsPrompt } from '~/prompts';
+import { usesOwnCode } from '~/channels/ownAccess';
 import { resolveVision } from '~/endpoints/vision';
 import { getAgentInferencePolicy } from './input';
 import { nameRunProject } from './host/context';
 import { resolveA2ATools } from './a2a/context';
 import { getProviderConfig } from '~/endpoints';
+import { hasOwnTools } from '~/tools/access';
 import { primeResources } from './resources';
 import { pinAgentModel } from './pin';
 
@@ -1181,6 +1188,8 @@ export interface InitializeAgentParams {
    *  configured, and the user permitted). When true and the agent lists the `memory`
    *  capability, `set_memory` + `delete_memory` are registered for the LLM. */
   memoryAvailable?: boolean;
+  /** Others read the answer, so the skills that only the user has are left out of the run. */
+  ownSkillsWithheld?: boolean;
   /** Per-user skill active/inactive overrides for filtering the skill catalog. */
   skillStates?: Record<string, boolean>;
   /** Admin-configured default for shared skills (`true` = shared skills auto-activate). */
@@ -1899,6 +1908,24 @@ export async function initializeAgent(
     userId: requestFileOwnerId,
     conversationId,
   });
+  const selections = runtime.resolvedConversation?.codeWorkspaces ?? requestBody?.codeWorkspaces;
+  if (
+    effectiveStatefulSessions &&
+    ((codeExecutionContext.environmentType === 'attached' &&
+      Array.isArray(selections) &&
+      selections.some(
+        (s) => s?.environmentId === codeExecutionContext.environmentId && s.checkout === 'source',
+      )) ||
+      usesOwnCode(
+        {
+          stateful_code_sessions: true,
+          stateful_code_environment: statefulCodeEnvironment,
+          code_environment_id: codeExecutionContext.environmentId,
+        },
+        { environments: configuredCodeEnvironments },
+      ))
+  )
+    await requireOwnAccess();
   const attachedWorkspaceTools =
     effectiveCodeEnvAvailable && codeExecutionContext.environmentType === 'attached';
   /* A file the conversation leaves out stays out however it would arrive: named again by the
@@ -3192,6 +3219,31 @@ export async function initializeAgent(
     recordCapabilityToolNames(AgentCapabilities.skills, skillResult.toolNames);
   }
 
+  /** What a run in a channel goes without, so that the agent can say so when it is asked. */
+  const channelNotes: string[] = [];
+  if (
+    params.ownSkillsWithheld === true &&
+    resolveAgentSkillsScope(agent.skills, agent.skills_enabled, agent.skills_scope) ===
+      SkillsScope.all
+  )
+    channelNotes.push(OWN_SKILLS_WITHHELD);
+  if (
+    effectiveStatefulSessions &&
+    statefulCodeEnvironment === 'conversation' &&
+    getRunAudience() != null
+  )
+    channelNotes.push(OTHER_CHAT_FILES_WITHHELD);
+  if (channelNotes.length > 0) {
+    recordConfiguredInstructions(agent, channelNotes.join('\n\n'));
+    contributeContext(
+      agent,
+      ContextPartKeys.skills,
+      [(agent as ContextAgent).contextParts?.[ContextPartKeys.skills], ...channelNotes]
+        .filter(Boolean)
+        .join('\n\n'),
+    );
+  }
+
   /**
    * Intent labels run LAST, after every registration step — the skill
    * catalog above both appends its own definition and REPLACES upgraded ones
@@ -3336,6 +3388,15 @@ export async function initializeAgent(
       };
     },
   }));
+
+  if (
+    hasOwnTools([
+      ...(loadedToolDefinitions ?? []),
+      ...((structuredTools ?? []) as GenericTool[]),
+      ...[...capabilityToolNames.keys()].map((name) => ({ name })),
+    ])
+  )
+    await requireOwnAccess();
 
   const hasFinalAgentTools =
     (structuredTools?.length ?? 0) > 0 || (toolDefinitions?.length ?? 0) > 0;

@@ -36,6 +36,7 @@ import { executionFixture, readTool } from '~/agents/authority/execution.helper'
 import { MCPServersInitializer } from '~/mcp/registry/MCPServersInitializer';
 import { MCPServerInspector } from '~/mcp/registry/MCPServerInspector';
 import { ConnectionsRepository } from '~/mcp/ConnectionsRepository';
+import { inPublicRun } from '~/agents/__tests__/helpers/publicRun';
 import { MCPConnectionFactory } from '~/mcp/MCPConnectionFactory';
 import { attachScheduledMCPBearer } from '~/schedules/bearer';
 import { createMCPAppBindingCodec } from '~/mcp/apps/binding';
@@ -55,6 +56,7 @@ import { processMCPEnv } from '~/utils/env';
 
 // Mock external dependencies
 jest.mock('@librechat/data-schemas', () => ({
+  tenantStorage: jest.requireActual('@librechat/data-schemas').tenantStorage,
   getTenantId: jest.fn(),
   logger: {
     info: jest.fn(),
@@ -3770,6 +3772,42 @@ describe('MCPManager', () => {
       url: 'https://mcp.example.com',
       requiresOAuth: false,
     };
+
+    it.each<[string, Partial<t.ParsedServerConfig>, boolean]>([
+      ['a server the user signs in to', { requiresOAuth: true }, false],
+      ['a server of the operator', {}, true],
+      ['a stored server that only the user has', { source: 'user', dbId: 'own' }, false],
+      ['a stored server the user has with others', { source: 'user', dbId: 'shared' }, true],
+      [
+        'a stored server that only the agent was given',
+        { source: 'user', dbId: 'own', consumeOnly: true },
+        true,
+      ],
+    ])(
+      'in a run that others can read, checks an open connection to %s before it gives it out',
+      async (_name, own, given) => {
+        mockAppConnections({ has: jest.fn().mockResolvedValue(false) });
+        const connection = {
+          isConnected: jest.fn().mockResolvedValue(true),
+          isStale: jest.fn().mockReturnValue(false),
+          refreshToolList: jest.fn().mockResolvedValue({ tools: [] }),
+          on: jest.fn(),
+        } as unknown as MCPConnection;
+        (MCPConnectionFactory.create as jest.Mock).mockResolvedValue(connection);
+        const manager = await MCPManager.createInstance(newMCPServersConfig());
+        const options = {
+          serverName,
+          user: mockUser,
+          serverConfig: { ...serverConfig, ...own } as t.ParsedServerConfig,
+          flowManager: {} as Parameters<typeof manager.getUserConnection>[0]['flowManager'],
+        };
+        await manager.getUserConnection(options);
+        const again = inPublicRun(() => manager.getUserConnection(options), ['shared']);
+        if (given) await expect(again).resolves.toBe(connection);
+        else await expect(again).rejects.toMatchObject({ code: 'own_access_refused' });
+        expect(MCPConnectionFactory.create).toHaveBeenCalledTimes(1);
+      },
+    );
 
     it('forwards the OAuth credential mutation callback to the connection factory', async () => {
       mockAppConnections({

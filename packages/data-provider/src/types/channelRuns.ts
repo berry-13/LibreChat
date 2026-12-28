@@ -6,6 +6,15 @@ export const CHANNEL_DELIVERY_PRESENTATION_MAX_BYTES = 64_000;
 export const CHANNEL_PREVIEW_MAX_CHARS = 12_000;
 /** Hard upper bound on hydrated Slack thread context attached when preparing a run's response. */
 export const CHANNEL_THREAD_CONTEXT_MAX_CHARS = 16_000;
+/** How the thread context names the files of a message, which the agent gets no more of. */
+export const CHANNEL_FILE_NAMES = 'Attached in Slack';
+/** Normalizes a Slack file name so transcript escaping and unopened-file checks see the same name. */
+export function sanitizeChannelFileName(name: string): string {
+  return name
+    .replace(/[\p{Cc}\p{Cf}[\]<>]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 /** Starts the event ID of a run that holds the text of a whole thread as its input. */
 export const CHANNEL_SUMMARIZE_EVENT_PREFIX = 'slack-shortcut-summarize:';
 /** The same, stating that the text holds only what the asking person wrote. */
@@ -147,12 +156,16 @@ export const CHANNEL_RUN_FAILURES = [
   'tool_missing',
   'tool_denied',
   'tool_unavailable',
+  'update_interrupted',
+  'access_unchecked',
 ] as const;
 export type ChannelRunFailure = (typeof CHANNEL_RUN_FAILURES)[number];
 
 export type ChannelRunFailureCode =
   | ChannelRunRefusal
   | ChannelRunFailure
+  | 'waited_too_long'
+  | 'review_expired'
   | 'inbound_files_missing_scope'
   | 'inbound_files_vision_disabled'
   | 'inbound_files_disabled'
@@ -326,6 +339,29 @@ export interface ChannelRunPreview
   rendererVersion: string;
 }
 
+/** Who may see what a run says. A run without one is undecided, and says nothing in public. */
+export interface ChannelRunPrivacy {
+  /** The run uses what belongs to the asking person, so only they see it until they post it. */
+  private: boolean;
+  /** The first private run of its thread: the person is told once why the others see nothing. */
+  first?: boolean;
+  /** It started as a normal run and was stopped before it used the person's own access. */
+  stopped?: boolean;
+  /** The person was told that the run works. */
+  toldAt?: number;
+  /** The answer was sent to the person. */
+  shownAt?: number;
+  /** Slack refused every private way, so the person got nothing. */
+  undelivered?: boolean;
+  /** The person pressed "Post here". */
+  postedAt?: number;
+}
+
+/** Whether a run may write where others read: decided as normal, or posted by its person. */
+export function isPublicRun(run: { privacy?: ChannelRunPrivacy }): boolean {
+  return run.privacy?.private === false || typeof run.privacy?.postedAt === 'number';
+}
+
 export interface ChannelRunView {
   runId: string;
   channelId: string;
@@ -339,6 +375,9 @@ export interface ChannelRunView {
   plan?: ChannelDeliveryPlan;
   receipts: ChannelDeliveryReceipt[];
   cancellationRequested: boolean;
+  privacy?: ChannelRunPrivacy;
+  /** Messages that wait in the thread while a private run asks for input; never stored on the run. */
+  waiting?: number;
   /** Public web link to continue this run's conversation in LibreChat; never stored on the run. */
   conversationUrl?: string;
   /** Public web link to sign in when the run ended for want of it; never stored on the run. */
@@ -386,6 +425,20 @@ export interface ChannelRunLeaseRenewal {
 }
 export interface ChannelRunLease extends ChannelRunLeaseRenewal {
   run: ChannelRunView;
+}
+/** Answers a claim when a person lost the agent after they posted an answer: it stays private. */
+export interface ChannelRunUnposted {
+  unposted: Pick<ChannelRunView, 'admission'>;
+}
+/**
+ * Answers a claim when an older server stopped a held run during an update. One gateway at a time
+ * gets it: it takes back what the run wrote in the channel, tells the person unless there is nothing
+ * left to say (`told`: a button press said it, or the whole answer is in the channel), and confirms
+ * with `noticed`. Without that it is answered again after the lease. With the text in the channel,
+ * `unsent` names the files of the answer that never followed, which the person still has to hear.
+ */
+export interface ChannelRunInterrupted {
+  interrupted: { run: ChannelRunView; told?: true; unsent?: string[] };
 }
 /** Credentials are absent when a cancelled or refused run settles before execution starts. */
 export interface ChannelResponseGrant {
