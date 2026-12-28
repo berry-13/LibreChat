@@ -755,6 +755,23 @@ export function requiresUserScopedConnection(config: UserScopedConnectionConfig)
 }
 
 /**
+ * Whether tools of a server act with what belongs to the person who asks: their sign-in or a value
+ * they saved. A server whose sign-in is not known yet counts, and so does one that is told who
+ * asks. Request fields such as the conversation ID don't, also in an address that is only complete
+ * with them: such a server is never asked about a sign-in ahead of a run.
+ */
+export function usesOwnAccess(config: UserScopedConnectionConfig): boolean {
+  return (
+    (config.requiresOAuth ?? (config.oauth != null || !hasRuntimeUrlPlaceholders(config))) ||
+    config.obo != null ||
+    config.apiKey?.source === 'user' ||
+    hasCustomUserVars(config) ||
+    (canResolveRuntimePlaceholders(config) &&
+      hasPlaceholder(placeholderBearingFields(config), RUNTIME_CONTEXT_PLACEHOLDER_PATTERN))
+  );
+}
+
+/**
  * Whether the config declares chat-only headers. Guards against a truthy `{}`
  * the way `hasCustomUserVars` does.
  */

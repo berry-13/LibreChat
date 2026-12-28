@@ -25,6 +25,7 @@ import { getSafeErrorText, getProviderStatus } from '~/utils/errors';
 import { getContentFilterError } from '~/middleware/contentFilter';
 import { PreflightError } from '../authority/readiness';
 import { isOutputTruncationError } from '../truncation';
+import { OwnAccessUncheckedError } from '../ownAccess';
 import { getRunFailureReason } from './reason';
 import { SdkAgentRuntimeError } from '../sdk';
 import { getHostErrorMessage } from './host';
@@ -193,6 +194,8 @@ export function createRemoteRunFailure({
       return error.message;
     }
     if (error instanceof ModelNoAnswerError) return error.message;
+    /** A fixed sentence of ours, so no content policy has anything to withhold in it. */
+    if (error instanceof OwnAccessUncheckedError) return error.message;
     if (error instanceof A2ARunError || error instanceof SdkAgentRuntimeError) return error.message;
     if (error instanceof PreflightError) return MCP_NOT_READY_MESSAGE;
     if (isStepLimitError(error)) return STEP_LIMIT_MESSAGE;

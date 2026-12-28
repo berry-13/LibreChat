@@ -47,6 +47,7 @@ export * from './authority';
 export * from './keyRuns';
 export * from './presence';
 export * from './host';
+export * from './ownAccess';
 export * from './events/subject';
 export {
   canPersistEventFireError,
