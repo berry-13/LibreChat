@@ -13,6 +13,7 @@ import {
 } from '../errors';
 import { preflightCode, mcpFailure, MCPRefusal } from '../authority/readiness';
 import { getContentFilterError } from '~/middleware/contentFilter';
+import { ChannelCheckoutUpdateError } from '../execution';
 import { isMCPInitializationError } from '~/mcp/errors';
 import { OwnAccessUncheckedError } from '../ownAccess';
 import { getProviderStatus } from '~/utils/errors';
@@ -76,6 +77,7 @@ export function getRunFailureReason(
   error: unknown,
   upstream?: object | null,
 ): ChannelRunFailureCode | undefined {
+  if (error instanceof ChannelCheckoutUpdateError) return 'update_interrupted';
   if (error instanceof OwnAccessUncheckedError) return 'access_unchecked';
   if (error instanceof MCPRefusal) return getToolFailure(error.outcomes);
   /** A run that is not strict ends with the server's own error; its state is judged the same. */
