@@ -10,13 +10,14 @@ import type {
 } from 'librechat-data-provider';
 import type {
   AgentChannelMethods,
+  AllMethods,
   ChannelIdentityRecord,
   SlackWorkspaceStorage,
   SlackRouteStorage,
 } from '@librechat/data-schemas';
 import type { Request, Response, RequestHandler } from 'express';
 import type { Keyv } from 'keyv';
-import type { SlackWorkspacePrincipal, SlackWorkspaceFetch } from './workspaces';
+import type { SlackWorkspacePrincipal, SlackWorkspaceFetch, SlackGatewayState } from './workspaces';
 import type { createSlackWorkspaceSettingsReader } from './workspaceRuntime';
 import { decryptCredential } from '~/crypto/credentials';
 import { getSafeErrorMetadata } from '~/utils/errors';
@@ -28,6 +29,7 @@ const GATEWAY_STALE_MS = 120_000;
 /** A team's last event is stored at most this often; the status only asks whether one arrived. */
 const EVENT_MARK_MS = 10 * 60_000;
 const EVENT_MARKS = 10_000;
+const ANSWER_MARK_MS = 60_000;
 /** The picker reads at most this many channels from Slack, and keeps them briefly per workspace. */
 const CHANNEL_PAGES = 5;
 const CHANNEL_PAGE_SIZE = 200;
@@ -95,36 +97,45 @@ const slackPermalink = z.object({ ok: z.boolean(), permalink: z.string().optiona
 export interface SlackGatewayPulse {
   /** `tenantAddresses`: this gateway reads callback addresses that name no app. */
   beat(features?: { tenantAddresses?: boolean }): void;
-  seen(): Promise<boolean>;
-  readsTenantAddresses(): Promise<boolean>;
+  read(): Promise<SlackGatewayState>;
 }
+
+/** When a gateway of each kind last checked in. */
+type GatewayBeats = { current?: number; old?: number };
+const GATEWAY_KEY = 'gateway:beats';
 
 export function createSlackGatewayPulse(
   cache: Pick<Keyv, 'get' | 'set'>,
   logError: (metadata: ReturnType<typeof getSafeErrorMetadata>) => void,
   now: () => number = Date.now,
 ): SlackGatewayPulse {
-  const last = new Map<string, number>();
-  const stamp = (key: string) => {
-    const at = now();
-    if (at - (last.get(key) ?? 0) < GATEWAY_BEAT_MS) return;
-    last.set(key, at);
-    cache.set(key, at, GATEWAY_STALE_MS).catch((error: unknown) => {
-      last.delete(key);
-      logError(getSafeErrorMetadata(error));
-    });
-  };
-  const fresh = async (key: string) => {
-    const at = await cache.get(key);
-    return typeof at === 'number' && now() - at < GATEWAY_STALE_MS;
-  };
+  const last = new Map<keyof GatewayBeats, number>();
+  let writing = Promise.resolve();
   return {
     beat(features) {
-      stamp('gateway');
-      if (features?.tenantAddresses) stamp('gateway:tenant-addresses');
+      const kind = features?.tenantAddresses ? 'current' : 'old';
+      const at = now();
+      if (at - (last.get(kind) ?? 0) < GATEWAY_BEAT_MS) return;
+      last.set(kind, at);
+      /* One write at a time, so one kind never drops the other's time. */
+      writing = writing
+        .then(async () => {
+          const beats = await cache.get<GatewayBeats>(GATEWAY_KEY);
+          await cache.set(GATEWAY_KEY, { ...beats, [kind]: at }, GATEWAY_STALE_MS);
+        })
+        .catch((error: unknown) => {
+          last.delete(kind);
+          logError(getSafeErrorMetadata(error));
+        });
     },
-    seen: () => fresh('gateway'),
-    readsTenantAddresses: () => fresh('gateway:tenant-addresses'),
+    async read() {
+      const beats = await cache.get<GatewayBeats>(GATEWAY_KEY);
+      const time = now();
+      const fresh = (at?: number) => at != null && time - at < GATEWAY_STALE_MS;
+      const current = fresh(beats?.current);
+      const old = fresh(beats?.old);
+      return { seen: current || old, addressed: current, outdated: old };
+    },
   };
 }
 
@@ -148,6 +159,23 @@ export function createSlackEventMarker(
       marked.delete(key);
       logError(getSafeErrorMetadata(error));
     });
+  };
+}
+
+/**
+ * Stamps when Slack last accepted a whole answer of a team's bot, without delaying the delivery.
+ * The write alone keeps it to once per interval, so an answer after the time was cleared, as by a
+ * new signing secret, counts at once.
+ */
+export function createSlackAnswerMarker(
+  storage: Pick<SlackWorkspaceStorage, 'markAnswer'>,
+  logError: (metadata: ReturnType<typeof getSafeErrorMetadata>) => void,
+  now: () => number = Date.now,
+): (workspaceId: string) => void {
+  return (workspaceId) => {
+    storage
+      .markAnswer(workspaceId, new Date(now()), ANSWER_MARK_MS)
+      .catch((error: unknown) => logError(getSafeErrorMetadata(error)));
   };
 }
 
@@ -254,6 +282,8 @@ export function createSlackWorkspaceAdminHandlers(deps: {
   storage: SlackWorkspaceStorage;
   routes: SlackRouteStorage;
   channels: Pick<AgentChannelMethods, 'listWorkspaceAgentChannels' | 'getAgentChannelMetadata'>;
+  /** Tells a deleted agent from one the caller may not view. */
+  findAgentIdentity: AllMethods['findAgentIdentity'];
   listLinks: (tenantId: string, userId: string) => Promise<ChannelIdentityRecord[]>;
   getAgentName: (
     id: string,
@@ -538,6 +568,16 @@ export function createSlackWorkspaceAdminHandlers(deps: {
         page.routes.map((route) => deps.channels.getAgentChannelMetadata(route.channelId)),
       );
       const known = new Map(agents.map((agent) => [agent.agentId, agent.name]));
+      const unnamed = new Set(
+        connections.flatMap((connection) =>
+          connection && !known.has(connection.agentId) ? [connection.agentId] : [],
+        ),
+      );
+      const deleted = new Set(
+        await Promise.all(
+          [...unnamed].map(async (id) => ((await deps.findAgentIdentity(id)) ? undefined : id)),
+        ),
+      );
       const routes = page.routes.flatMap((route, index): SlackWorkspaceRouteRow[] => {
         const connection = connections[index];
         if (!connection) return [];
@@ -550,6 +590,7 @@ export function createSlackWorkspaceAdminHandlers(deps: {
             channelId: route.channelId,
             agentId: connection.agentId,
             ...(agentName ? { agentName } : {}),
+            ...(deleted.has(connection.agentId) ? { agentDeleted: true as const } : {}),
             revision: route.revision,
           },
         ];

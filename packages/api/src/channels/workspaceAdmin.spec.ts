@@ -115,6 +115,7 @@ describe('Slack workspace administration', () => {
       channels,
       listLinks: async () => links,
       getAgentName: async (id) => visible.get(id),
+      findAgentIdentity: createMethods(db).findAgentIdentity,
       canManage: async () => manageAllowed,
       isPrincipalActive: async () => true,
       readSettings,
@@ -161,6 +162,7 @@ describe('Slack workspace administration', () => {
         'SlackInstall',
         'SlackInstallGeneration',
         'SlackRoute',
+        'Agent',
         'ChannelScope',
       ])
         await db.models[name]?.deleteMany({});
@@ -232,6 +234,44 @@ describe('Slack workspace administration', () => {
       .expect(204);
   });
 
+  it('tells a deleted agent behind a route from one the caller may not view', async () => {
+    const workspaceId = await scoped(install);
+    await scoped(() => connect(workspaceId, 'agent-private', 'binding-private'));
+    await scoped(() => connect(workspaceId, 'agent-gone', 'binding-gone'));
+    await scoped(() =>
+      db.models.Agent.create({
+        id: 'agent-private',
+        provider: 'openai',
+        model: 'mock-model',
+        author: '000000000000000000000001',
+      }),
+    );
+    const routes = createSlackRouteStorage(db);
+    for (const [externalChannelId, channelId] of [
+      [undefined, 'binding-private'],
+      ['C3', 'binding-gone'],
+    ]) {
+      const assigned = await scoped(() =>
+        routes.assign({
+          userId: 'admin',
+          workspaceId,
+          externalChannelId,
+          channelId: channelId!,
+          channelRevision: 'consent',
+          isBotAdmin: true,
+        }),
+      );
+      expect(assigned.ok).toBe(true);
+    }
+
+    const table = await request.get(`/${workspaceId}/routes`).expect(200);
+    const rows = new Map(
+      table.body.routes.map((row: { agentId: string }) => [row.agentId, row] as const),
+    );
+    expect(rows.get('agent-gone')).toMatchObject({ agentDeleted: true });
+    expect(rows.get('agent-private')).not.toHaveProperty('agentDeleted');
+  });
+
   it('asks for a reconnect when Slack refuses the channel scope', async () => {
     const workspaceId = await scoped(install);
     slack.mockImplementation(async () => reply({ ok: false, error: 'missing_scope' }));
@@ -292,24 +332,33 @@ describe('Slack workspace administration', () => {
   });
 });
 
-it('knows a gateway reads addresses without an app ID only after one has said so', async () => {
-  const values = new Map<string, number>();
+it('reads what the gateways that check in can do from one record judged by one clock', async () => {
+  const values = new Map<string, object>();
   let now = 1_000_000;
-  const pulse = createSlackGatewayPulse(
-    {
-      get: async (key: string) => values.get(key),
-      set: async (key: string, value: number) => {
-        values.set(key, value);
-        return true;
-      },
-    } as Parameters<typeof createSlackGatewayPulse>[0],
-    jest.fn(),
-    () => now,
-  );
+  const cache = {
+    get: async (key: string) => values.get(key),
+    set: async (key: string, value: object) => {
+      values.set(key, value);
+      return true;
+    },
+  } as Parameters<typeof createSlackGatewayPulse>[0];
+  const pulse = createSlackGatewayPulse(cache, jest.fn(), () => now);
+  const written = () => new Promise(setImmediate);
+  const read = async (after: number) => {
+    await written();
+    now += after;
+    return pulse.read();
+  };
   pulse.beat();
-  expect([await pulse.seen(), await pulse.readsTenantAddresses()]).toEqual([true, false]);
+  expect(await read(0)).toEqual({ seen: true, addressed: false, outdated: true });
+  /* An updated gateway beside the old one: the old one still needs its update. */
+  now += 15_000;
   pulse.beat({ tenantAddresses: true });
-  expect(await pulse.readsTenantAddresses()).toBe(true);
-  now += 60 * 60 * 1000;
-  expect(await pulse.readsTenantAddresses()).toBe(false);
+  expect(await read(0)).toEqual({ seen: true, addressed: true, outdated: true });
+  /* The old one is gone and the updated one stops later: never old again, only offline. */
+  now += 120_000;
+  pulse.beat({ tenantAddresses: true });
+  expect(await read(0)).toEqual({ seen: true, addressed: true, outdated: false });
+  expect(await read(119_999)).toEqual({ seen: true, addressed: true, outdated: false });
+  expect(await read(1)).toEqual({ seen: false, addressed: false, outdated: false });
 });
